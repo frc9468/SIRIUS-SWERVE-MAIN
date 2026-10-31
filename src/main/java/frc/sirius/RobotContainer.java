@@ -1,5 +1,6 @@
 package frc.sirius;
 
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.wpilibj.smartdashboard.SendableChooser;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
@@ -226,6 +227,16 @@ public class RobotContainer {
             new AimDrive(swerve, vision, () -> 0,
                 () -> tepe * Math.sin(2 * Math.PI * tz.get() / 2.4) / olcek))
             .beforeStarting(tz::restart).withTimeout(c > 0 ? Math.min(c, 10) : 6);
+      }
+      case "kayat" -> { // test: önce yerinde kilitlen+hızlan, sonra düz yana kay (A m/s, + sola) ve at
+        double hiz = MathUtil.clamp(a, -1.5, 1.5);
+        edu.wpi.first.wpilibj.Timer tk = new edu.wpi.first.wpilibj.Timer();
+        double olcek = frc.sirius.Constants.ModuleHw.MAX_SPEED_MPS * 0.7;
+        // AimDrive ölü bölgeyi (0.12) yeniden ölçekliyor: tersini uygula
+        double cubuk = Math.copySign(0.12 + 0.88 * Math.abs(hiz) / olcek, hiz);
+        k = Commands.parallel(upper.shootWhenReadyCommand(),
+            new AimDrive(swerve, vision, () -> 0, () -> tk.get() < 0.9 ? 0 : cubuk))
+            .beforeStarting(tk::restart).withTimeout(c > 0 ? Math.min(c, 6) : 3.5);
       }
       case "al" -> k = upper.intakeCommand().withTimeout(a > 0 ? Math.min(a, 10) : 3);
       case "oto" -> k = (a == 1 ? pozisyonOtonom("Sol", -1.5, 0.0, -25.0, 3.0)
