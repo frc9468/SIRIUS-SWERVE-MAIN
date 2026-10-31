@@ -139,9 +139,9 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     // Anahtar: robot merkezi → Hub MERKEZİ (m). 10-31: eski etiket mesafesi + 0,7 ve eski 1.185
     // çarpanı içine katıldı (davranış aynı). Sahada ölçülünce bu satırlar değişecek.
     // 10-31 gece sahada ölçüldü (8'de 7 girdi): 2,64 m → 3000. Diğerleri ölçülene kadar tahmin.
-    rpmTablosu.put(1.7, 2630.0);
-    rpmTablosu.put(2.64, 3080.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
-    rpmTablosu.put(3.7, 3630.0);
+    rpmTablosu.put(1.7, 2590.0);
+    rpmTablosu.put(2.64, 3040.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
+    rpmTablosu.put(3.7, 3590.0);
 
     SmartDashboard.setDefaultNumber("Atis/Hedef RPM", 2500);
     SmartDashboard.setDefaultNumber("Atis/Mesafe m", 2.7);
@@ -397,7 +397,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
           SHOOTER_I_MAX_V);
       volt = SHOOTER_KS + SHOOTER_KV * hedef + SHOOTER_KP * hata + shooterI;
     }
-    volt = MathUtil.clamp(volt, 0.0, 12.0);
+    // 10-31: gezerken hedef rpm düşüyor ama volan fren yapamıyordu → toplar uzun. Ters voltajla fren.
+    if (hata < -Math.max(80, 0.04 * hedef)) {
+      volt = -4.0;
+    }
+    volt = MathUtil.clamp(volt, -4.0, 12.0);
     shooter.setVoltage(SHOOTER_DIR * volt);
 
     double pencere = Math.max(HAZIR_MIN_RPM, HAZIR_ORAN * hedef);

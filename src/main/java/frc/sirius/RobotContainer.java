@@ -45,6 +45,7 @@ public class RobotContainer {
   private final NetworkTable uzak = NetworkTableInstance.getDefault().getTable("Uzak");
   private double uzakSonNo = Double.NaN;
   private Command uzakKomut;
+  private boolean uzakHedefIceride = false;
 
   public RobotContainer() {
     // Etiket görünüyorsa hizalı olana kadar bekle, görünmüyorsa beklemeden besle.
@@ -145,7 +146,7 @@ public class RobotContainer {
     driver.getHID().setRumble(RumbleType.kBothRumble,
         DriverStation.isTeleopEnabled() && upper.atisHazirMi() ? 0.4 : 0.0);
     // Sürekli güvenlik: uzaktan komut çalışırken robot sınırı 15 cm aşarsa hemen dur
-    if (uzakKomut != null && uzakKomut.isScheduled()
+    if (uzakKomut != null && uzakKomut.isScheduled() && !uzakHedefIceride
         && !swerve.guvenliMi(swerve.getPose().getTranslation(), SwerveSubsystem.GUVENLI_R + 0.15)) {
       uzakKomut.cancel();
       swerve.stop();
@@ -205,6 +206,8 @@ public class RobotContainer {
           + swerve.getGuvenliMerkez());
       return;
     }
+    // Hedefi sınır içinde olan git/saha komutu dışarıdan içeri dönebilir (sürekli kontrol atlanır)
+    uzakHedefIceride = hedefXY != null;
     Command k;
     switch (tur) {
       case "git" -> {
@@ -235,7 +238,7 @@ public class RobotContainer {
         // AimDrive ölü bölgeyi (0.12) yeniden ölçekliyor: tersini uygula
         double cubuk = Math.copySign(0.12 + 0.88 * Math.abs(hiz) / olcek, hiz);
         k = Commands.parallel(upper.shootWhenReadyCommand(),
-            new AimDrive(swerve, vision, () -> 0, () -> tk.get() < 0.9 ? 0 : cubuk))
+            new AimDrive(swerve, vision, () -> 0, () -> tk.get() < b ? 0 : cubuk))
             .beforeStarting(tk::restart).withTimeout(c > 0 ? Math.min(c, 6) : 3.5);
       }
       case "al" -> k = upper.intakeCommand().withTimeout(a > 0 ? Math.min(a, 10) : 3);

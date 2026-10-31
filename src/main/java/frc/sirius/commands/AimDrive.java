@@ -35,6 +35,8 @@ public class AimDrive extends Command {
 
   private final PIDController pid = new PIDController(KP, 0, KD);
   private final SlewRateLimiter omegaSinir = new SlewRateLimiter(DONUS_IVME);
+  private final SlewRateLimiter xSinir = new SlewRateLimiter(4.0);
+  private final SlewRateLimiter ySinir = new SlewRateLimiter(4.0);
   private final TimeInterpolatableBuffer<Rotation2d> yawGecmisi =
       TimeInterpolatableBuffer.createBuffer(1.0);
 
@@ -56,6 +58,8 @@ public class AimDrive extends Command {
   public void initialize() {
     pid.reset();
     omegaSinir.reset(0);
+    xSinir.reset(0);
+    ySinir.reset(0);
     hedefVar = false;
     sonKare = vision.getKareNo();
   }
@@ -112,8 +116,10 @@ public class AimDrive extends Command {
 
     double x = MathUtil.applyDeadband(forward.getAsDouble(), OI.DEADBAND);
     double y = MathUtil.applyDeadband(left.getAsDouble(), OI.DEADBAND);
-    swerve.drive(x * ModuleHw.MAX_SPEED_MPS * HIZ_CARPANI,
-        y * ModuleHw.MAX_SPEED_MPS * HIZ_CARPANI, omega, Ayar.sahaYonlu());
+    // Kilitliyken yumuşak hızlanma: ani kalkış nişanı ve önden nişanı bozuyordu
+    double vx = xSinir.calculate(x * ModuleHw.MAX_SPEED_MPS * HIZ_CARPANI);
+    double vy = ySinir.calculate(y * ModuleHw.MAX_SPEED_MPS * HIZ_CARPANI);
+    swerve.drive(vx, vy, omega, Ayar.sahaYonlu());
   }
 
   @Override

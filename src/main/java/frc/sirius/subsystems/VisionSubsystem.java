@@ -117,8 +117,25 @@ public class VisionSubsystem extends SubsystemBase {
     return false;
   }
 
+  private static final double IVME_SINIR = 1.2; // m/s²
+  private double ivme = 0;
+  private boolean sabitHareket = true;
+  // İvme 0,4 s boyunca sınırın altında kalmadan "sabit" sayılmaz (kalkıştaki ilk toplar kaçıyordu)
+  private final edu.wpi.first.math.filter.Debouncer sabitFiltre =
+      new edu.wpi.first.math.filter.Debouncer(0.4,
+          edu.wpi.first.math.filter.Debouncer.DebounceType.kRising);
+  private edu.wpi.first.math.geometry.Translation2d oncekiHiz =
+      new edu.wpi.first.math.geometry.Translation2d();
+  private final edu.wpi.first.math.filter.LinearFilter ivmeFiltre =
+      edu.wpi.first.math.filter.LinearFilter.movingAverage(6);
+
   @Override
   public void periodic() {
+    var h = sahaHizi.get();
+    ivme = ivmeFiltre.calculate(h.minus(oncekiHiz).getNorm() / 0.02);
+    oncekiHiz = h;
+    sabitHareket = sabitFiltre.calculate(ivme < IVME_SINIR);
+    SmartDashboard.putNumber("Atis/Ivme", ivme);
     tablo.getEntry("pipeline").setNumber(PIPELINE);
 
     ittifakiGuncelle();
@@ -314,6 +331,10 @@ public class VisionSubsystem extends SubsystemBase {
 
   /** Besleme izni: etiket varsa ona hizalı mı, yoksa konuma göre hizalı mı, ikisi de yoksa serbest. */
   public boolean atisIcinHizaliMi() {
+    // 10-31 videoda: robot kalkarken/yavaşlarken atılan ilk toplar dışarı gidiyordu. Hız oturmadan atma.
+    if (!sabitHareket) {
+      return false;
+    }
     if (hedefVar) {
       return hizaliMi();
     }

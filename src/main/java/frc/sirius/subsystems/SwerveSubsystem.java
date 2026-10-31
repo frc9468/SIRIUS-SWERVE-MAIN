@@ -249,7 +249,8 @@ public class SwerveSubsystem extends SubsystemBase {
     }
     // Potaya doğru (yüz normali boyunca) uzaklık en az POTA_YAKIN_M
     Translation2d d = hedef.minus(yuzNokta);
-    return d.getX() * yuzNormal.getX() + d.getY() * yuzNormal.getY() >= POTA_YAKIN_M;
+    return d.getX() * yuzNormal.getX() + d.getY() * yuzNormal.getY()
+        >= POTA_YAKIN_M - Math.max(0, r - GUVENLI_R);
   }
 
   public Translation2d getGuvenliMerkez() {
