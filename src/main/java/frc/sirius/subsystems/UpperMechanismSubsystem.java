@@ -139,9 +139,9 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     // Anahtar: robot merkezi → Hub MERKEZİ (m). 10-31: eski etiket mesafesi + 0,7 ve eski 1.185
     // çarpanı içine katıldı (davranış aynı). Sahada ölçülünce bu satırlar değişecek.
     // 10-31 gece sahada ölçüldü (8'de 7 girdi): 2,64 m → 3000. Diğerleri ölçülene kadar tahmin.
-    rpmTablosu.put(1.7, 2600.0);
-    rpmTablosu.put(2.64, 3050.0); // sahada 3000 → 8'de 7, gezerken biraz kısa → +50
-    rpmTablosu.put(3.7, 3600.0);
+    rpmTablosu.put(1.7, 2630.0);
+    rpmTablosu.put(2.64, 3080.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
+    rpmTablosu.put(3.7, 3630.0);
 
     SmartDashboard.setDefaultNumber("Atis/Hedef RPM", 2500);
     SmartDashboard.setDefaultNumber("Atis/Mesafe m", 2.7);
