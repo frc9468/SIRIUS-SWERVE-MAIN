@@ -17,7 +17,7 @@ public final class Constants {
   // ---------------- Kumanda ----------------
   public static final class OI {
     public static final int DRIVER_PORT = 0;           // Driver Station'da USB sırası 0
-    public static final double DEADBAND = 0.08;        // ölü bölge
+    public static final double DEADBAND = 0.12;        // ölü bölge
     public static final double SLOW_MODE_SCALE = 0.30; // sol tampon basılıyken hız çarpanı
   }
 

@@ -1,10 +1,18 @@
 package frc.sirius;
 
+import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.wpilibj.smartdashboard.SendableChooser;
+import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
 import frc.sirius.Constants.OI;
+import edu.wpi.first.networktables.NetworkTable;
+import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.wpilibj.DriverStation;
+import edu.wpi.first.wpilibj.Preferences;
 import frc.sirius.commands.AimDrive;
+import frc.sirius.commands.OtoGit;
 import frc.sirius.commands.TeleopSwerve;
 import frc.sirius.subsystems.LedSubsystem;
 import frc.sirius.subsystems.SwerveSubsystem;
@@ -12,16 +20,34 @@ import frc.sirius.subsystems.UpperMechanismSubsystem;
 import frc.sirius.subsystems.VisionSubsystem;
 
 public class RobotContainer {
+  // ---------------- Otonom ayarları ----------------
+  private static final double OTONOM_GERI_MESAFE_M = 1.5;     // yaklaşık 3 insan adımı (3 x 0.75 m)
+  private static final double OTONOM_GERI_HIZ_MPS = 1.0;       // geri giderken hız (m/s)
+  private static final double OTONOM_GERI_ZAMAN_ASIMI_S = 4.0; // odometri şaşarsa en fazla bu kadar git
+  private static final double OTONOM_ETIKET_BEKLEME_S = 1.0;   // etiketi bulup hizalanmayı bekleme
+
   private final SwerveSubsystem swerve = new SwerveSubsystem();
   private final UpperMechanismSubsystem upper = new UpperMechanismSubsystem();
   private final VisionSubsystem vision = new VisionSubsystem();
   private final CommandXboxController driver = new CommandXboxController(OI.DRIVER_PORT);
   private final LedSubsystem led =
-      new LedSubsystem(upper, vision, () -> driver.a().getAsBoolean());
+      new LedSubsystem(upper, vision, () -> driver.getLeftTriggerAxis() > 0.5);
+
+  private final SendableChooser<Command> otonomSecici = new SendableChooser<>();
+
+  // ---------------- Uzaktan komut (NetworkTables "Uzak/") ----------------
+  // Yalnız TELEOP ENABLED iken çalışır (Enable'ı ve acil durdurmayı Driver Station'daki insan
+  // yapar). Her komut süre sınırlı; Driver Station disable edince hepsi durur.
+  // Tur: saha (A=x B=y C=yön derece, sahada mutlak) · git (A=ileri m, B=yan m, C=açı derece, D=hız m/s ≤1.5) · nisan · at (C=süre s)
+  //      al (A=süre s) · dur · oto (A: 0=Orta 1=Sol 2=Sag) · sifirla (gyro+konum)
+  private final NetworkTable uzak = NetworkTableInstance.getDefault().getTable("Uzak");
+  private double uzakSonNo = Double.NaN;
+  private Command uzakKomut;
 
   public RobotContainer() {
     // Etiket görünüyorsa hizalı olana kadar bekle, görünmüyorsa beklemeden besle.
     upper.setVision(vision::getMesafeM, () -> !vision.hedefVarMi() || vision.hizaliMi());
+    vision.setKonumAlici(swerve::kameraKonumu);
 
     // Xbox: çubuk ileri = negatif Y, sola = negatif X → işaretleri çeviriyoruz.
     swerve.setDefaultCommand(new TeleopSwerve(
@@ -30,19 +56,31 @@ public class RobotContainer {
         () -> -driver.getLeftX(),   // sağ/sol
         () -> -driver.getRightX(),  // dönüş
         () -> driver.leftBumper().getAsBoolean(),     // yavaş kip
-        () -> driver.getRightTriggerAxis() > 0.5));   // TURBO
+        () -> driver.y().getAsBoolean()));            // TURBO: Y basılı tutulunca
 
     // X basılıyken tekerler çapraz kilitlenir
     driver.x().whileTrue(Commands.run(swerve::xKilit, swerve));
 
-    // A basılıyken al, B basılıyken elle at
-    driver.a().whileTrue(upper.intakeCommand());
-    driver.b().whileTrue(upper.shootCommand());
+    // LT (sol tetik): içeri alma (roller + konveyör)
+    driver.leftTrigger(0.5).whileTrue(upper.intakeCommand());
 
-    // Y: nişan al + hıza çık + hazır olunca besle
-    driver.y().whileTrue(Commands.parallel(
+    // RT (sağ tetik): içerdekileri at: nişan al + mesafeye göre hıza çık + hazır olunca besle
+    driver.rightTrigger(0.5).whileTrue(Commands.parallel(
         upper.shootWhenReadyCommand(),
         new AimDrive(swerve, vision, () -> -driver.getLeftY(), () -> -driver.getLeftX())));
+
+    // D-pad yukarı: intake kolunu indir (bir kez iner, bir daha çıkmaz)
+    driver.povUp().onTrue(Commands.runOnce(upper::kolAcmayiBaslat));
+
+    // D-pad sağ: kol motorunu + yönünde hafifçe oynat, sol: - yönünde (hassas ayar)
+    driver.povRight().onTrue(Commands.runOnce(() -> upper.kolItele(+1)));
+    driver.povLeft().onTrue(Commands.runOnce(() -> upper.kolItele(-1)));
+
+    // A: sıkışmayı aç / dışarı at (roller + konveyör + besleme ters)
+    driver.a().whileTrue(upper.ejectCommand());
+
+    // B: sabit güçle (%80) at
+    driver.b().whileTrue(upper.shootCommand());
 
     // RB: sadece nişan al
     driver.rightBumper().whileTrue(
@@ -53,6 +91,142 @@ public class RobotContainer {
 
     // Back = saha yönlü ↔ robot yönlü
     driver.back().onTrue(Commands.runOnce(frc.sirius.Ayar::sahaYonluDegistir).ignoringDisable(true));
+
+    // Otonom seçici (Shuffleboard'da "Otonom")
+    otonomSecici.setDefaultOption("ORTA: geri + at", pozisyonOtonom("Orta", -1.5, 0.0, 0.0, 2.7));
+    otonomSecici.addOption("SOL: geri + dön + at", pozisyonOtonom("Sol", -1.5, 0.0, -25.0, 3.0));
+    otonomSecici.addOption("SAG: geri + dön + at", pozisyonOtonom("Sag", -1.5, 0.0, 25.0, 3.0));
+    otonomSecici.addOption("Eski: Geri + Hedefe at", geriVeAt());
+    otonomSecici.addOption("Deneme sürüşü", denemeSurusu());
+    otonomSecici.addOption("Hiçbir şey yapma", Commands.none());
+    SmartDashboard.putData("Otonom", otonomSecici);
+  }
+
+  /** Robot.java robotPeriodic'ten çağrılır. */
+  public void uzakKontrol() {
+    double no = uzak.getEntry("No").getDouble(0);
+    if (Double.isNaN(uzakSonNo)) { // açılışta eski komutu çalıştırma
+      uzakSonNo = no;
+      return;
+    }
+    if (no == uzakSonNo) {
+      return;
+    }
+    uzakSonNo = no;
+    String tur = uzak.getEntry("Tur").getString("");
+    if (!DriverStation.isTeleopEnabled()) {
+      uzak.getEntry("Durum").setString("RED: robot teleop enabled değil (" + tur + ")");
+      return;
+    }
+    double a = uzak.getEntry("A").getDouble(0);
+    double b = uzak.getEntry("B").getDouble(0);
+    double c = uzak.getEntry("C").getDouble(0);
+    double d = uzak.getEntry("D").getDouble(0);
+    if (uzakKomut != null) {
+      uzakKomut.cancel();
+    }
+    Command k;
+    switch (tur) {
+      case "git" -> {
+        double hiz = Math.min(1.5, d > 0 ? d : 0.8);
+        k = new OtoGit(swerve, () -> a, () -> b, () -> c, () -> hiz).withTimeout(8.0);
+      }
+      case "saha" -> {
+        double hiz = Math.min(1.5, d > 0 ? d : 0.8);
+        k = OtoGit.sahaya(swerve, a, b, c, hiz).withTimeout(10.0);
+      }
+      case "nisan" -> k = new AimDrive(swerve, vision, () -> 0, () -> 0).withTimeout(3.0);
+      case "at" -> k = Commands.parallel(upper.shootWhenReadyCommand(),
+          new AimDrive(swerve, vision, () -> 0, () -> 0)).withTimeout(c > 0 ? Math.min(c, 15) : 5);
+      case "al" -> k = upper.intakeCommand().withTimeout(a > 0 ? Math.min(a, 10) : 3);
+      case "oto" -> k = (a == 1 ? pozisyonOtonom("Sol", -1.5, 0.0, -25.0, 3.0)
+          : a == 2 ? pozisyonOtonom("Sag", -1.5, 0.0, 25.0, 3.0)
+          : pozisyonOtonom("Orta", -1.5, 0.0, 0.0, 2.7)).withTimeout(15.0);
+      case "sifirla" -> k = Commands.runOnce(swerve::zeroGyro, swerve);
+      default -> k = Commands.runOnce(() -> {
+        swerve.stop();
+        upper.stop();
+      }, swerve, upper);
+    }
+    final String ad = tur;
+    uzakKomut = k.finallyDo(i -> uzak.getEntry("Durum").setString(
+        "BITTI " + ad + (i ? " (kesildi/süre)" : "") + " poz=" + swerve.getPose()));
+    uzak.getEntry("Durum").setString("CALISIYOR " + tur);
+    System.out.println("UZAK " + tur + " " + a + " " + b + " " + c + " " + d);
+    uzakKomut.schedule();
+  }
+
+  /** Robot.java otonom başlarken bunu çağırıp schedule eder. */
+  public Command getAutonomousCommand() {
+    return otonomSecici.getSelected();
+  }
+
+  /**
+   * Otonom: ortadan başla, robot yönlü yaklaşık 3 adım (2,25 m) geri git, Limelight ile Hub'a
+   * hizalan, sonra otonom bitene kadar mesafeye göre at (dipte kalan toplar da atılır).
+   */
+  private Command geriVeAt() {
+    Pose2d[] baslangic = {null};
+    Command geri = Commands.run(() -> swerve.drive(-OTONOM_GERI_HIZ_MPS, 0, 0, false), swerve)
+        .beforeStarting(() -> baslangic[0] = swerve.getPose())
+        .until(() -> baslangic[0] != null
+            && swerve.getPose().getTranslation().getDistance(baslangic[0].getTranslation())
+                >= OTONOM_GERI_MESAFE_M)
+        .withTimeout(OTONOM_GERI_ZAMAN_ASIMI_S)
+        .finallyDo(swerve::stop);
+
+    // Hizalama ve atış otonom bitene kadar sürer (süre sınırı yok; Driver Station keser).
+    Command atis = Commands.deadline(
+        Commands.sequence(
+            Commands.waitUntil(vision::hizaliMi).withTimeout(OTONOM_ETIKET_BEKLEME_S),
+            upper.shootWhenReadyCommand()),
+        new AimDrive(swerve, vision, () -> 0, () -> 0));
+
+    return Commands.sequence(
+        // Kolu otonomda da indirmek istersen alttaki satırın yorumunu kaldır:
+        // Commands.runOnce(upper::kolAcmayiBaslat),
+        geri,
+        atis);
+  }
+
+  private static double pref(String ad, double varsayilan) {
+    Preferences.initDouble(ad, varsayilan);
+    return Preferences.getDouble(ad, varsayilan);
+  }
+
+  /**
+   * 3 pozisyon otonomu. Değerler robotta kalıcı (Preferences "Oto/<Poz>/..."), deploy gerekmez:
+   * IleriM (- = geri), YanM (+ = sola), AciDeg (+ = sola dön, Hub'ı kabaca görsün diye),
+   * YedekMesafeM (Limelight Hub'ı göremezse atış bu mesafeye göre).
+   * Akış: sürerken atıcı hızlanır → varınca Limelight ile Hub merkezine hizalan → hepsini at.
+   */
+  private Command pozisyonOtonom(String poz, double ileri, double yan, double aci, double yedek) {
+    String k = "Oto/" + poz + "/";
+    pref(k + "IleriM", ileri);
+    pref(k + "YanM", yan);
+    pref(k + "AciDeg", aci);
+    pref(k + "YedekMesafeM", yedek);
+    pref("Oto/HizMps", 1.5);
+
+    Command git = Commands.deadline(
+        new OtoGit(swerve, () -> pref(k + "IleriM", ileri), () -> pref(k + "YanM", yan),
+            () -> pref(k + "AciDeg", aci), () -> pref("Oto/HizMps", 1.5)).withTimeout(4.0),
+        upper.spinUpCommand());
+
+    Command atis = Commands.deadline(
+        Commands.sequence(
+            Commands.waitUntil(vision::hizaliMi).withTimeout(1.5),
+            upper.shootWhenReadyCommand()),
+        new AimDrive(swerve, vision, () -> 0, () -> 0));
+
+    return Commands.sequence(
+        Commands.runOnce(() -> {
+          SmartDashboard.putBoolean("Atis/Kalibrasyon modu", false);
+          SmartDashboard.putNumber("Atis/Mesafe m", pref(k + "YedekMesafeM", yedek));
+          System.out.println("OTONOM " + poz);
+        }),
+        git,
+        atis).withName("Oto " + poz);
   }
 
   public Command denemeSurusu() {

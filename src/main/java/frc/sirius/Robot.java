@@ -1,10 +1,12 @@
 package frc.sirius;
 
 import edu.wpi.first.wpilibj.TimedRobot;
+import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.CommandScheduler;
 
 public class Robot extends TimedRobot {
   private final RobotContainer container;
+  private Command autonomousCommand;
 
   public Robot() {
     Ayar.eskiyiTasi();
@@ -13,6 +15,7 @@ public class Robot extends TimedRobot {
 
   @Override
   public void robotPeriodic() {
+    container.uzakKontrol();
     CommandScheduler.getInstance().run();
   }
 
@@ -24,11 +27,16 @@ public class Robot extends TimedRobot {
   @Override
   public void autonomousInit() {
     container.resyncModules();
-    CommandScheduler.getInstance().schedule(container.denemeSurusu());
+    // Shuffleboard'daki "Otonom" listesinden seçileni başlat
+    autonomousCommand = container.getAutonomousCommand();
+    if (autonomousCommand != null) {
+      autonomousCommand.schedule();
+    }
   }
 
   @Override
   public void teleopInit() {
+    // Otonom hâlâ çalışıyorsa bitir (cancelAll hepsini iptal eder)
     CommandScheduler.getInstance().cancelAll();
     // Dönüş motorlarının göreli enkoderini mutlak enkoderden (CANcoder) yeniden al.
     container.resyncModules();

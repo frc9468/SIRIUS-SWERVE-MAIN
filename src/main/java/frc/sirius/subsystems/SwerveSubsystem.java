@@ -6,7 +6,8 @@ import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
-import edu.wpi.first.math.kinematics.SwerveDriveOdometry;
+import edu.wpi.first.math.estimator.SwerveDrivePoseEstimator;
+import edu.wpi.first.math.VecBuilder;
 import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
 import edu.wpi.first.math.util.Units;
@@ -29,7 +30,9 @@ public class SwerveSubsystem extends SubsystemBase {
   };
 
   private final Pigeon2 gyro = new Pigeon2(Gyro.PIGEON_CAN_ID, new CANBus(Gyro.CAN_BUS));
-  private final SwerveDriveOdometry odometry;
+  // 10-31: teker+gyro odometrisi + Limelight saha konumu (etiket görünce düzeltir)
+  private final SwerveDrivePoseEstimator odometry;
+  private boolean sahaKonumuVar = false;
   private final Field2d saha = new Field2d();
   private double sonYazilanGyro = 0;
   private int hizalaSayac = 0;
@@ -42,7 +45,9 @@ public class SwerveSubsystem extends SubsystemBase {
 
   public SwerveSubsystem() {
     gyro.setYaw(0);
-    odometry = new SwerveDriveOdometry(Chassis.KINEMATICS, getYaw(), getPositions());
+    odometry = new SwerveDrivePoseEstimator(Chassis.KINEMATICS, getYaw(), getPositions(),
+        new Pose2d(), VecBuilder.fill(0.05, 0.05, Math.toRadians(1)),
+        VecBuilder.fill(0.3, 0.3, Math.toRadians(30)));
     SmartDashboard.putData("Saha", saha);
   }
 
@@ -158,7 +163,32 @@ public class SwerveSubsystem extends SubsystemBase {
   }
 
   public Pose2d getPose() {
-    return odometry.getPoseMeters();
+    return odometry.getEstimatedPosition();
+  }
+
+  /** Limelight saha konumu (wpiblue). İlk görüşte konum doğrudan oraya atlar. */
+  public void kameraKonumu(Pose2d poz, double zamanS, double ortMesafeM, int etiketSayisi) {
+    if (!sahaKonumuVar) {
+      odometry.resetPosition(getYaw(), getPositions(), poz);
+      sahaKonumuVar = true;
+      System.out.println("KONUM ilk kamera konumu: " + poz);
+      return;
+    }
+    // Uzaktaysa / tek etiketse daha az güven
+    double xy = 0.15 * ortMesafeM * ortMesafeM / Math.max(1, etiketSayisi);
+    double rot = etiketSayisi >= 2 ? Math.toRadians(8) : Math.toRadians(30);
+    odometry.addVisionMeasurement(poz, zamanS, VecBuilder.fill(xy, xy, rot));
+  }
+
+  public boolean sahaKonumuVarMi() {
+    return sahaKonumuVar;
+  }
+
+  /** Robot-yönlü olarak saha çerçevesindeki hız vektörünü sür (konum kestiricisinin açısıyla). */
+  public void sahaHiziylaSur(double vxSaha, double vySaha, double omega) {
+    ChassisSpeeds r = ChassisSpeeds.fromFieldRelativeSpeeds(vxSaha, vySaha, omega,
+        getPose().getRotation());
+    drive(r.vxMetersPerSecond, r.vyMetersPerSecond, r.omegaRadiansPerSecond, false);
   }
 
   @Override

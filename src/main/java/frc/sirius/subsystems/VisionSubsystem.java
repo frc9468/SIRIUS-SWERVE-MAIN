@@ -3,41 +3,128 @@ package frc.sirius.subsystems;
 import edu.wpi.first.math.filter.MedianFilter;
 import edu.wpi.first.networktables.NetworkTable;
 import edu.wpi.first.networktables.NetworkTableInstance;
+import edu.wpi.first.wpilibj.DriverStation;
+import edu.wpi.first.wpilibj.DriverStation.Alliance;
 import edu.wpi.first.wpilibj.RobotController;
+import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
 
+/**
+ * Limelight → Hub MERKEZİ.
+ *
+ * 2026 Hub'ın her yüzünde 2 etiket var: biri yüzün ortasında, biri 35,5 cm yanında. Etikete nişan
+ * almak topu kenara gönderir. Bu yüzden Limelight'ın saha konumundan (botpose_wpiblue, MegaTag)
+ * Hub merkezine açı ve mesafe hesaplanır. Saha konumu yoksa eski yöntem (etikete tx) kullanılır.
+ *
+ * Mesafe = robot merkezi → Hub merkezi (m). Atış tablosu bu mesafeye göre.
+ */
 public class VisionSubsystem extends SubsystemBase {
-  private static final String TABLO = "limelight"; // Limelight adını değiştirdiysen yaz
-  private static final int PIPELINE = 0;           // AprilTag pipeline numarası
-  private static final int HEDEF_TAG_ID = -1;      // hedef etiket ID'si, -1 = herhangi biri
-  private static final double TX_OFFSET_DEG = 0.0; // atış hep sağa/sola kaçıyorsa buradan düzelt
+  private static final String TABLO = "limelight";
+  private static final int PIPELINE = 0;
+  private static final double TX_OFFSET_DEG = 0.0; // atış hep sağa/sola kaçıyorsa: + sağa kaydırır
   private static final double HIZA_TOLERANSI_DEG = 1.5;
   private static final double VERI_ZAMAN_ASIMI_S = 0.5;
+  /** Eski yöntemde (saha konumu yokken) etiket mesafesine eklenen yaklaşık yüz→merkez payı. */
+  private static final double YUZ_MERKEZ_PAYI_M = 0.60;
+
+  // 2026-rebuilt-welded.json'dan (WPILib): Hub merkezleri, wpiblue koordinatı (m)
+  private static final double KIRMIZI_HUB_X = 11.915;
+  private static final double MAVI_HUB_X = 4.626;
+  private static final double HUB_Y = 4.035;
+
+  private static final int[] KIRMIZI_HUB_TAGLERI = {2, 3, 4, 5, 8, 9, 10, 11};
+  private static final int[] MAVI_HUB_TAGLERI = {18, 19, 20, 21, 24, 25, 26, 27};
+  private static final int[] TUM_HUB_TAGLERI =
+      {2, 3, 4, 5, 8, 9, 10, 11, 18, 19, 20, 21, 24, 25, 26, 27};
+  private static final boolean VARSAYILAN_KIRMIZI = true;
 
   private final NetworkTable tablo = NetworkTableInstance.getDefault().getTable(TABLO);
   private final MedianFilter filtre = new MedianFilter(5);
+  private final Timer filtreYazZamani = new Timer();
 
   private boolean bagli = false;
   private boolean hedefVar = false;
+  private boolean kirmiziHub = VARSAYILAN_KIRMIZI;
+  private boolean fmsVar = false;
+  private int[] gecerliTagler = TUM_HUB_TAGLERI;
   private double tx = 0;
   private double mesafe = Double.NaN;
   private String durum = "";
+  private String yontem = "-";
 
   private long sonTlZaman = -1;
+
+  /** Saha konumu dinleyicisi: (poz, zaman s, ort. etiket mesafesi m, etiket sayısı). */
+  public interface KonumAlici {
+    void accept(edu.wpi.first.math.geometry.Pose2d poz, double zaman, double mesafe, int sayi);
+  }
+
+  private KonumAlici konumAlici;
+
+  public void setKonumAlici(KonumAlici a) {
+    konumAlici = a;
+  }
   private int kareNo = 0;
   private double gecikmeS = 0;
+
+  public VisionSubsystem() {
+    filtreYazZamani.start();
+    ittifakiGuncelle();
+    tagFiltresiniYaz();
+  }
+
+  /**
+   * Maçta (FMS bağlı) yalnız kendi Hub'ımızın etiketleri. Antrenmanda iki Hub'ın etiketleri de
+   * kabul edilir; hangi Hub'a nişan alınacağı görülen etiketten anlaşılır.
+   */
+  private void ittifakiGuncelle() {
+    boolean fms = DriverStation.isFMSAttached();
+    boolean kirmizi = DriverStation.getAlliance()
+        .map(a -> a == Alliance.Red)
+        .orElse(VARSAYILAN_KIRMIZI);
+    int[] yeni = fms ? (kirmizi ? KIRMIZI_HUB_TAGLERI : MAVI_HUB_TAGLERI) : TUM_HUB_TAGLERI;
+    if (yeni != gecerliTagler || fms != fmsVar) {
+      gecerliTagler = yeni;
+      fmsVar = fms;
+      tagFiltresiniYaz();
+    }
+    if (fms) {
+      kirmiziHub = kirmizi;
+    }
+  }
+
+  private void tagFiltresiniYaz() {
+    double[] d = new double[gecerliTagler.length];
+    for (int i = 0; i < gecerliTagler.length; i++) {
+      d[i] = gecerliTagler[i];
+    }
+    tablo.getEntry("fiducial_id_filters_set").setDoubleArray(d);
+    filtreYazZamani.restart();
+  }
+
+  private static boolean icinde(int[] liste, int id) {
+    for (int t : liste) {
+      if (t == id) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   @Override
   public void periodic() {
     tablo.getEntry("pipeline").setNumber(PIPELINE);
 
-    // Limelight her karede "tl" yazar. Verinin yaşına bakarak bağlantıyı anlarız.
+    ittifakiGuncelle();
+    if (filtreYazZamani.hasElapsed(1.0)) {
+      tagFiltresiniYaz();
+    }
+
     long tlZaman = tablo.getEntry("tl").getLastChange();
     long yasUs = RobotController.getFPGATime() - tlZaman;
     bagli = tablo.getEntry("tl").exists() && yasUs < VERI_ZAMAN_ASIMI_S * 1e6;
 
-    // Yeni kare geldi mi? Gecikmeyi de hesapla (yakalama + işleme, ms → sn)
     if (tlZaman != sonTlZaman) {
       sonTlZaman = tlZaman;
       kareNo++;
@@ -46,33 +133,60 @@ public class VisionSubsystem extends SubsystemBase {
 
     boolean tv = tablo.getEntry("tv").getDouble(0) == 1;
     int tid = (int) tablo.getEntry("tid").getDouble(-1);
-    boolean dogruTag = HEDEF_TAG_ID < 0 || tid == HEDEF_TAG_ID;
+    boolean dogruTag = icinde(gecerliTagler, tid);
     hedefVar = bagli && tv && dogruTag;
 
     if (!bagli) {
       durum = "Limelight verisi yok (kablo, IP, takım numarası)";
     } else if (!tv) {
-      durum = "Etiket görünmüyor (pipeline AprilTag mı? kamera eğimi?)";
+      durum = "Etiket görünmüyor";
     } else if (!dogruTag) {
-      durum = "Yanlış etiket ID: " + tid;
+      durum = "Hub etiketi değil, ID: " + tid;
     } else {
       durum = "OK";
     }
 
+    double hamMesafe = Double.NaN;
     if (hedefVar) {
-      tx = tablo.getEntry("tx").getDouble(0) - TX_OFFSET_DEG;
-
-      // [x, y, z, roll, pitch, yaw]: kamera çerçevesinde etiketin konumu (m)
-      double[] pose = tablo.getEntry("targetpose_cameraspace").getDoubleArray(new double[0]);
-      if (pose.length >= 3) {
-        double d = Math.sqrt(pose[0] * pose[0] + pose[1] * pose[1] + pose[2] * pose[2]);
-        mesafe = d > 0.05 ? filtre.calculate(d) : Double.NaN;
-      } else {
-        mesafe = Double.NaN;
+      if (!fmsVar) {
+        kirmiziHub = icinde(KIRMIZI_HUB_TAGLERI, tid); // antrenman: görülen etiketin Hub'ı
       }
+      double hubX = kirmiziHub ? KIRMIZI_HUB_X : MAVI_HUB_X;
+
+      // botpose_wpiblue: [x, y, z, roll, pitch, yaw(derece), gecikme, etiket sayısı, ...]
+      double[] bp = tablo.getEntry("botpose_wpiblue").getDoubleArray(new double[0]);
+      boolean konumVar = bp.length >= 8 && bp[7] >= 1 && (bp[0] != 0 || bp[1] != 0);
+      if (konumVar && bp.length >= 10 && bp[9] < 5.0 && konumAlici != null) {
+        konumAlici.accept(new edu.wpi.first.math.geometry.Pose2d(bp[0], bp[1],
+            edu.wpi.first.math.geometry.Rotation2d.fromDegrees(bp[5])),
+            edu.wpi.first.wpilibj.Timer.getFPGATimestamp() - bp[6] / 1000.0, bp[9], (int) bp[7]);
+      }
+      if (konumVar) {
+        double dx = hubX - bp[0];
+        double dy = HUB_Y - bp[1];
+        double hubYonDeg = Math.toDegrees(Math.atan2(dy, dx));
+        // tx > 0 = hedef sağda (Limelight işaretiyle aynı)
+        tx = normalize(bp[5] - hubYonDeg) - TX_OFFSET_DEG;
+        hamMesafe = Math.hypot(dx, dy);
+        yontem = "MERKEZ (" + (int) bp[7] + " etiket)";
+      } else {
+        tx = tablo.getEntry("tx").getDouble(0) - TX_OFFSET_DEG;
+        double[] pose = tablo.getEntry("targetpose_cameraspace").getDoubleArray(new double[0]);
+        if (pose.length >= 3) {
+          double d = Math.sqrt(pose[0] * pose[0] + pose[1] * pose[1] + pose[2] * pose[2]);
+          hamMesafe = d > 0.05 ? d + YUZ_MERKEZ_PAYI_M : Double.NaN;
+        }
+        yontem = "ETIKET (yedek)";
+      }
+      // Saçma değerleri at (sahada en fazla ~10 m atış)
+      if (!Double.isNaN(hamMesafe) && (hamMesafe < 0.3 || hamMesafe > 10)) {
+        hamMesafe = Double.NaN;
+      }
+      mesafe = Double.isNaN(hamMesafe) ? Double.NaN : filtre.calculate(hamMesafe);
     } else {
       tx = 0;
       mesafe = Double.NaN;
+      yontem = "-";
       filtre.reset();
     }
 
@@ -80,20 +194,33 @@ public class VisionSubsystem extends SubsystemBase {
     SmartDashboard.putBoolean("Vision/Hedef var", hedefVar);
     SmartDashboard.putBoolean("Vision/Hizali", hizaliMi());
     SmartDashboard.putString("Vision/Durum", durum);
+    SmartDashboard.putString("Vision/Yontem", yontem);
+    SmartDashboard.putString("Vision/Hub ittifak", kirmiziHub ? "KIRMIZI" : "MAVI");
+    SmartDashboard.putNumber("Vision/Gorulen tag ID", tid);
     SmartDashboard.putNumber("Vision/tx", tx);
     SmartDashboard.putNumber("Vision/Mesafe m", Double.isNaN(mesafe) ? -1 : mesafe);
+  }
+
+  private static double normalize(double deg) {
+    double d = deg % 360.0;
+    if (d > 180) {
+      d -= 360;
+    } else if (d < -180) {
+      d += 360;
+    }
+    return d;
   }
 
   public boolean hedefVarMi() {
     return hedefVar;
   }
 
-  /** Hedef kameranın sağındaysa pozitif (derece). */
+  /** Hub merkezi robotun önünün sağındaysa pozitif (derece). */
   public double getTxDeg() {
     return tx;
   }
 
-  /** Kameradan etikete düz çizgi mesafesi (m). Yoksa NaN. */
+  /** Robot merkezi → Hub merkezi (m). Yoksa NaN. */
   public double getMesafeM() {
     return mesafe;
   }
@@ -102,12 +229,10 @@ public class VisionSubsystem extends SubsystemBase {
     return hedefVar && Math.abs(tx) < HIZA_TOLERANSI_DEG;
   }
 
-  /** Limelight'tan her yeni kare geldiğinde artar. */
   public int getKareNo() {
     return kareNo;
   }
 
-  /** Karenin çekilmesinden bu yana geçen yaklaşık süre (sn). */
   public double getGecikmeS() {
     return gecikmeS;
   }
