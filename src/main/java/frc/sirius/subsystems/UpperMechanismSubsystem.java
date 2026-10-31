@@ -80,8 +80,8 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   private static final double SHOOTER_I_MAX_V = 3.0;
   private static final double BANG_ESIK_RPM = 400; // 10-31: 250'de +109 rpm aşım            // bu kadar düşükse 12 V ile toparlan
   // Hazır: hedefin ±%3'ü (en az 50 rpm). Beslerken %6'dan fazla düşerse besleme bekler.
-  private static final double HAZIR_ORAN = 0.03;
-  private static final double HAZIR_MIN_RPM = 50;
+  private static final double HAZIR_ORAN = 0.02; // 10-31: toparlanma asiminda cikan toplar uzun gidiyordu
+  private static final double HAZIR_MIN_RPM = 40;
   private static final double DUSUS_DURDUR_ORAN = 0.06;
   private static final boolean DUSUSTE_BEKLE = true; // false: bir kez hazır olunca durmadan besle
   // 10-31 sahada: "biri uzun biri kısa". Atıcıya yaslanan top yavaş tekerle yarım hızlanıyordu.
@@ -139,8 +139,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     // Anahtar: robot merkezi → Hub MERKEZİ (m). 10-31: eski etiket mesafesi + 0,7 ve eski 1.185
     // çarpanı içine katıldı (davranış aynı). Sahada ölçülünce bu satırlar değişecek.
     // 10-31 gece sahada ölçüldü (8'de 7 girdi): 2,64 m → 3000. Diğerleri ölçülene kadar tahmin.
-    rpmTablosu.put(1.7, 2590.0);
-    rpmTablosu.put(2.64, 3040.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
+    // 10-31 gece: kayarken potaya yaklaştıkça toplar uzun gidiyordu → yakın mesafe düşürüldü
+    rpmTablosu.put(1.7, 2300.0);
+    rpmTablosu.put(2.0, 2500.0);
+    rpmTablosu.put(2.3, 2800.0);
+    rpmTablosu.put(2.64, 3000.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
     rpmTablosu.put(3.7, 3590.0);
 
     SmartDashboard.setDefaultNumber("Atis/Hedef RPM", 2500);

@@ -268,9 +268,9 @@ public class VisionSubsystem extends SubsystemBase {
   /** Uçuş süresi tahmini (s), mesafeye göre. Preferences Atis/UcusSabit + Atis/UcusEgim × m. */
   private static double ucusSuresi(double m) {
     edu.wpi.first.wpilibj.Preferences.initDouble("Atis/UcusSabitS", 0.35);
-    edu.wpi.first.wpilibj.Preferences.initDouble("Atis/UcusEgimSm", 0.23);
+    edu.wpi.first.wpilibj.Preferences.initDouble("Atis/UcusEgimSm", 0.40);
     return edu.wpi.first.wpilibj.Preferences.getDouble("Atis/UcusSabitS", 0.35)
-        + edu.wpi.first.wpilibj.Preferences.getDouble("Atis/UcusEgimSm", 0.23) * m;
+        + edu.wpi.first.wpilibj.Preferences.getDouble("Atis/UcusEgimSm", 0.40) * m;
   }
 
   /** Sanal Hub: gerçek merkezden robot hızı × uçuş süresi kadar geride (wpiblue). */
