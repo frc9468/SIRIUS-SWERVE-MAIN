@@ -140,11 +140,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     // çarpanı içine katıldı (davranış aynı). Sahada ölçülünce bu satırlar değişecek.
     // 10-31 gece sahada ölçüldü (8'de 7 girdi): 2,64 m → 3000. Diğerleri ölçülene kadar tahmin.
     // 10-31 gece: kayarken potaya yaklaştıkça toplar uzun gidiyordu → yakın mesafe düşürüldü
-    rpmTablosu.put(1.7, 2300.0);
-    rpmTablosu.put(2.0, 2500.0);
-    rpmTablosu.put(2.3, 2800.0);
-    rpmTablosu.put(2.64, 3000.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
-    rpmTablosu.put(3.7, 3590.0);
+    rpmTablosu.put(1.7, 2280.0);
+    rpmTablosu.put(2.0, 2480.0);
+    rpmTablosu.put(2.3, 2780.0);
+    rpmTablosu.put(2.64, 2980.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
+    rpmTablosu.put(3.7, 3570.0);
 
     SmartDashboard.setDefaultNumber("Atis/Hedef RPM", 2500);
     SmartDashboard.setDefaultNumber("Atis/Mesafe m", 2.7);
