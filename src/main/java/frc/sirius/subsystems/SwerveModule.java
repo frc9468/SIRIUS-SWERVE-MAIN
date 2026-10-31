@@ -106,11 +106,16 @@ public class SwerveModule {
     // Durma kararı HAM hız üzerinden verilir. Önce cosineScale yapılırsa 90° hatalı teker
     // hızı ~0 sayılıp dönüş motoru da kapanır ve teker hiç dönmez (10-25 deneme kaydı).
     if (Math.abs(desired.speedMetersPerSecond) < 0.01) {
-      stop();                           // dururken tekerleri merkezlemeye çalışma
+      // 10-31: yön değişiminde (hız sıfırdan geçerken) teker bırakılınca ters yakalayıp
+      // "takır" yapıyordu. Sürüş durur, teker SON açısında tutulur (1,5° içinde serbest).
+      hedefHiz = 0;
+      drive.stopMotor();
+      tut(sonAciRad);
       return;
     }
     Rotation2d current = getAngle();
     desired.optimize(current);          // 90°'den fazla dönmek yerine tekeri ters sür
+    sonAciRad = desired.angle.getRadians();
     desired.cosineScale(current);       // açı oturana dek sürüş hızını azalt (dönüş sürer)
     // İleri besleme: kS sürtünmeyi yener (küçük komut da tekeri döndürür), kV hızla orantılı.
     double v = desired.speedMetersPerSecond;
@@ -147,6 +152,7 @@ public class SwerveModule {
   }
 
   private double hedefHiz = 0;
+  private double sonAciRad = 0;
   private double hedefAci = 0;
   private double uygulananSteerP = Double.NaN;
   private double uygulananSteerD = Double.NaN;

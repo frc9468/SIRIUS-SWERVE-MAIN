@@ -26,7 +26,7 @@ public class AimDrive extends Command {
   private static final double DONUS_IVME = 20.0;  // rad/s² dönüş hızının değişim sınırı
   private static final double HEDEF_KAYIP_S = 0.4;
   private static final double ISARET = 1.0;       // robot hedeften KAÇIYORSA -1.0 yap
-  private static final double HIZ_CARPANI = 0.5;  // nişan alırken sürüş hızı
+  private static final double HIZ_CARPANI = 0.7;  // nişan alırken sürüş hızı (10-31: 0.5 → sert maç)
 
   private final SwerveSubsystem swerve;
   private final VisionSubsystem vision;
@@ -91,7 +91,7 @@ public class AimDrive extends Command {
       hataRad = MathUtil.angleModulus(hedefYawRad - yaw.getRadians());
       if (Math.abs(Math.toDegrees(hataRad)) > OLU_BOLGE_DEG) {
         omega = pid.calculate(0, hataRad) * ISARET;
-        if (Math.abs(omega) < MIN_OMEGA) {
+        if (Math.abs(omega) < MIN_OMEGA && Math.abs(Math.toDegrees(hataRad)) > 2.0) {
           omega = Math.copySign(MIN_OMEGA, omega);
         }
         omega = MathUtil.clamp(omega, -MAX_OMEGA, MAX_OMEGA);
