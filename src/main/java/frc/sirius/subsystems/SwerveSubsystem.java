@@ -4,6 +4,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.hardware.Pigeon2;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
 import edu.wpi.first.math.estimator.SwerveDrivePoseEstimator;
@@ -169,6 +170,11 @@ public class SwerveSubsystem extends SubsystemBase {
   /** Limelight saha konumu (wpiblue). İlk görüşte konum doğrudan oraya atlar. */
   public void kameraKonumu(Pose2d poz, double zamanS, double ortMesafeM, int etiketSayisi) {
     if (!sahaKonumuVar) {
+      // Güvenlik merkezini de aynı sıçramayla taşı
+      Pose2d eski = getPose();
+      Pose2d merkezEski = new Pose2d(guvenliMerkez, new Rotation2d());
+      Pose2d merkezYeni = poz.transformBy(new edu.wpi.first.math.geometry.Transform2d(eski, merkezEski));
+      guvenliMerkez = merkezYeni.getTranslation();
       odometry.resetPosition(getYaw(), getPositions(), poz);
       sahaKonumuVar = true;
       System.out.println("KONUM ilk kamera konumu: " + poz);
@@ -178,6 +184,22 @@ public class SwerveSubsystem extends SubsystemBase {
     double xy = 0.15 * ortMesafeM * ortMesafeM / Math.max(1, etiketSayisi);
     double rot = etiketSayisi >= 2 ? Math.toRadians(8) : Math.toRadians(30);
     odometry.addVisionMeasurement(poz, zamanS, VecBuilder.fill(xy, xy, rot));
+  }
+
+  // Güvenlik sınırı merkezi (uzaktan komutlar bu noktadan GUVENLI_R metre dışına gidemez)
+  private Translation2d guvenliMerkez = new Translation2d();
+  public static final double GUVENLI_R = 1.75;
+
+  public void guvenliMerkeziBurasiYap() {
+    guvenliMerkez = getPose().getTranslation();
+  }
+
+  public boolean guvenliMi(Translation2d hedef) {
+    return hedef.getDistance(guvenliMerkez) <= GUVENLI_R;
+  }
+
+  public Translation2d getGuvenliMerkez() {
+    return guvenliMerkez;
   }
 
   public boolean sahaKonumuVarMi() {
@@ -211,6 +233,9 @@ public class SwerveSubsystem extends SubsystemBase {
       SmartDashboard.putNumber(m.getName() + "/Mutlak derece", m.getAbsoluteAngle().getDegrees());
       SmartDashboard.putNumber(m.getName() + "/Motor derece", m.getAngle().getDegrees());
       SmartDashboard.putNumber(m.getName() + "/Hiz mps", m.getState().speedMetersPerSecond);
+      SmartDashboard.putNumber(m.getName() + "/Hedef hiz", m.getHedefHiz());
+      SmartDashboard.putNumber(m.getName() + "/Hedef aci", m.getHedefAci());
+      m.pidGuncelle();
     }
   }
 }

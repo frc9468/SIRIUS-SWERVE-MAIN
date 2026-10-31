@@ -74,7 +74,7 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   private static final double SHOOTER_KP = 0.003;             // V / rpm
   private static final double SHOOTER_KI = 0.004;             // V / (rpm·s)
   private static final double SHOOTER_I_MAX_V = 3.0;
-  private static final double BANG_ESIK_RPM = 250;            // bu kadar düşükse 12 V ile toparlan
+  private static final double BANG_ESIK_RPM = 400; // 10-31: 250'de +109 rpm aşım            // bu kadar düşükse 12 V ile toparlan
   // Hazır: hedefin ±%3'ü (en az 50 rpm). Beslerken %6'dan fazla düşerse besleme bekler.
   private static final double HAZIR_ORAN = 0.03;
   private static final double HAZIR_MIN_RPM = 50;
@@ -92,11 +92,12 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   // Mesafe (Vision/Mesafe m) -> RPM. ÖRNEK DEĞERLER: kendi ölçümlerinle değiştir.
   private final InterpolatingDoubleTreeMap rpmTablosu = new InterpolatingDoubleTreeMap();
 
-  private final Debouncer hazirFiltre = new Debouncer(0.1, DebounceType.kRising);
+  private final Debouncer hazirFiltre = new Debouncer(0.15, DebounceType.kRising);
   private boolean besleniyor = false;
   private boolean atisAktif = false;
   private double shooterI = 0;
   private boolean beslemeBekliyor = false;
+  private boolean beslemeKapali = false; // test: atıcı döner, top beslenmez
 
   // Son görülen vision mesafesi
   private double sonMesafe = Double.NaN;
@@ -141,6 +142,8 @@ public class UpperMechanismSubsystem extends SubsystemBase {
 
     SparkMaxConfig shooterCfg = new SparkMaxConfig();
     shooterCfg.idleMode(IdleMode.kCoast).smartCurrentLimit(40);
+    // Hız ölçüm gecikmesi ~100 ms → ~20 ms (aşım ve "hazır" yanlış alarmı azalır)
+    shooterCfg.encoder.uvwMeasurementPeriod(16).uvwAverageDepth(2);
 
     SparkMaxConfig shooter2Cfg = new SparkMaxConfig();
     shooter2Cfg.idleMode(IdleMode.kCoast).smartCurrentLimit(40).follow(shooter, true);
@@ -360,7 +363,7 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     double hata = hedef - olculen;
 
     double volt;
-    if (hata > BANG_ESIK_RPM) {
+    if (hata > Math.max(BANG_ESIK_RPM, 0.12 * hedef)) {
       volt = 12.0; // top sonrası / ilk kalkış: en hızlı toparlan
     } else {
       shooterI = MathUtil.clamp(shooterI + SHOOTER_KI * hata * 0.02, -SHOOTER_I_MAX_V,
@@ -383,7 +386,7 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     } else if (besleniyor && DUSUSTE_BEKLE && olculen < hedef * (1.0 - DUSUS_DURDUR_ORAN)) {
       beslemeBekliyor = true; // top hızı düşürdü: toparlanana kadar sıradaki topu tut
     }
-    boolean besle = besleniyor && !beslemeBekliyor;
+    boolean besle = besleniyor && !beslemeBekliyor && !beslemeKapali;
     if (beslemeBekliyor && hizTamam) {
       beslemeBekliyor = false;
     }
@@ -396,6 +399,38 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     SmartDashboard.putBoolean("Atis/Hiz tamam", hizTamam);
     SmartDashboard.putBoolean("Atis/Hizalama izni", izin);
     SmartDashboard.putBoolean("Atis/Hazir", besle);
+  }
+
+  /** Test: atıcıyı verilen RPM'de döndürür, BESLEMEZ (top atılmaz). Hız kontrolünü ölçmek için. */
+  public Command atisHizTestCommand(double rpm) {
+    return runOnce(() -> {
+      SmartDashboard.putBoolean("Atis/Kalibrasyon modu", true);
+      SmartDashboard.putNumber("Atis/Hedef RPM", rpm);
+      beslemeKapali = true;
+      besleniyor = false;
+      beslemeBekliyor = false;
+      shooterI = 0;
+      hazirFiltre.calculate(false);
+    }).andThen(run(this::atisDongusu)).finallyDo(() -> {
+      beslemeKapali = false;
+      stop();
+    });
+  }
+
+  /**
+   * Varsayılan: maçta (teleop/otonom enabled) atıcı hafifçe döner, RT'ye basınca hızlı hazır olur.
+   * Robot disabled iken hiç dönmez. Preferences "Atis/BeklemeRPM" (0 = kapalı).
+   */
+  public Command beklemeCommand() {
+    edu.wpi.first.wpilibj.Preferences.initDouble("Atis/BeklemeRPM", 1500);
+    return run(() -> {
+      double r = DriverStation.isEnabled()
+          ? edu.wpi.first.wpilibj.Preferences.getDouble("Atis/BeklemeRPM", 1500) : 0;
+      shooter.setVoltage(r > 0 ? SHOOTER_DIR * (SHOOTER_KS + SHOOTER_KV * r) : 0);
+      feederLeft.set(0);
+      conveyor.set(0);
+      roller.set(0);
+    }).withName("Bekleme");
   }
 
   /** Atıcıyı önceden hızlandırır (otonomda sürerken), beslemez. */

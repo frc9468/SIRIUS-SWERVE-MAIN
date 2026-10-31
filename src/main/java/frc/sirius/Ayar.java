@@ -15,17 +15,17 @@ public final class Ayar {
   /** Dönüş eğrisi üssü (küçük dönüşler için ayrı). */
   public static double donusEgri() { return al("Surus/DonusEgri", 2.0); }
   /** Normal kipte tam çubuk hız çarpanı (0-1). Sağ tetik TURBO = 1.0. */
-  public static double hizCarpan() { return al("Surus/HizCarpan", 0.75); }
+  public static double hizCarpan() { return al("Surus/HizCarpan", 0.9); }
   /** Tam çubukta dönüş hızı (rad/s). 2π = saniyede 1 tur. */
   public static double donusMax() { return al("Surus/DonusMaxRadS", 2.0 * Math.PI); }
   /** İvme sınırı (m/s²): çubuğu bir anda itince robotun sıçramasını önler. */
-  public static double ivme() { return al("Surus/IvmeMps2", 5.0); }
+  public static double ivme() { return al("Surus/IvmeMps2", 8.0); }
   /** Dönüş ivme sınırı (rad/s²). */
-  public static double donusIvme() { return al("Surus/DonusIvmeRadS2", 14.0); }
+  public static double donusIvme() { return al("Surus/DonusIvmeRadS2", 25.0); }
   /** Statik sürtünme gerilimi (V): küçük komutta tekerin hiç dönmemesini önler. */
   public static double kS() { return al("Surus/kS_Volt", 0.25); }
   /** Hız başına gerilim (V / (m/s)). 10-25 havada ölçüldü: 2.9 ile 0,4 istendi 0,48 geldi → 2.45. */
-  public static double kV() { return al("Surus/kV", 2.45); }
+  public static double kV() { return al("Surus/kV", 2.6); }
 
   /** Saha yönlü sürüş (true) ya da robot yönlü (false, sahip 10-25 varsayılanı: ileri = robotun önü). */
   public static boolean sahaYonlu() {
@@ -39,6 +39,13 @@ public final class Ayar {
     Preferences.setBoolean("Surus/SahaYonlu", yeni);
     System.out.println("KIP " + (yeni ? "SAHA yönlü" : "ROBOT yönlü"));
   }
+
+  /** Sürüş hız geri beslemesi (V / (m/s)), ileri beslemenin üstüne. 0 = kapalı. */
+  public static double driveP() { return al("Surus/DriveP", 1.5); }
+  /** Teker dönüş PID P (Spark MAX, radyan). Canlı değişir. */
+  public static double steerP() { return al("Surus/SteerP", 1.6); }
+  /** Teker dönüş PID D. */
+  public static double steerD() { return al("Surus/SteerD", Constants.ModuleHw.STEER_D); }
 
   /** Yön tutma (sağ çubuk bırakılınca robot yönünü korur). */
   public static boolean yonTut() {
@@ -63,6 +70,12 @@ public final class Ayar {
     tasi("Surus/IvmeMps2", 4.0, 6.0);
     tasi("Surus/DonusIvmeRadS2", 10.0, 14.0);
     tasi("Surus/DonusMaxRadS", 1.5 * Math.PI, 2.0 * Math.PI);
+    // 10-31 gece ayarı (yerde ölçüldü): agresif maç sürüşü + kapalı döngü
+    tasi("Surus/HizCarpan", 0.75, 0.9);
+    tasi("Surus/IvmeMps2", 5.0, 8.0);
+    tasi("Surus/DonusIvmeRadS2", 14.0, 25.0);
+    tasi("Surus/kV", 2.45, 2.6);
+    tasi("Surus/kV", 2.7, 2.6);
   }
 
   private static void tasi(String ad, double eski, double yeni) {

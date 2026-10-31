@@ -17,11 +17,14 @@ import java.util.function.DoubleSupplier;
  */
 public class OtoGit extends Command {
   private static final double KP_XY = 2.5;        // (m/s) / m
-  private static final double KP_ROT = 4.0;       // (rad/s) / rad
+  private static final double KP_ROT = 2.0;       // (rad/s) / rad — 10-31: 4.0 salındı
   private static final double IVME = 2.5;         // m/s²
-  private static final double TOL_M = 0.05;
-  private static final double TOL_DEG = 3.0;
-  private static final double MAX_OMEGA = 3.0;
+  private static final double TOL_M = 0.015;
+  private static final double MIN_HIZ = 0.12;       // sürtünmeyi aşsın, hedefin dibinde takılmasın
+  private static final double MIN_OMEGA = 0.25;
+  private static final double TOL_DEG = 1.0;
+  private static final double MAX_OMEGA = 1.8;
+  private static final double DONUS_IVME = 5.0;   // rad/s² (hem hızlanma hem yavaşlama)
 
   private final SwerveSubsystem swerve;
   private final DoubleSupplier ileri;
@@ -39,6 +42,8 @@ public class OtoGit extends Command {
     return g;
   }
   private double sonHiz = 0;
+  private final edu.wpi.first.math.filter.SlewRateLimiter omegaSinir =
+      new edu.wpi.first.math.filter.SlewRateLimiter(DONUS_IVME);
 
   public OtoGit(SwerveSubsystem swerve, DoubleSupplier ileri, DoubleSupplier yan,
       DoubleSupplier aciDeg, DoubleSupplier maxHiz) {
@@ -59,6 +64,7 @@ public class OtoGit extends Command {
         new Translation2d(ileri.getAsDouble(), yan.getAsDouble()),
         Rotation2d.fromDegrees(aciDeg.getAsDouble())));
     sonHiz = 0;
+    omegaSinir.reset(0);
     System.out.println(String.format("OTO git bas=%s hedef=%s", bas, hedef));
   }
 
@@ -85,7 +91,24 @@ public class OtoGit extends Command {
       vx = f.getX() / mesafe * hiz;
       vy = f.getY() / mesafe * hiz;
     }
-    double omega = MathUtil.clamp(KP_ROT * farkRot(), -MAX_OMEGA, MAX_OMEGA);
+    if (mesafe > TOL_M && hiz < MIN_HIZ && sonHiz >= MIN_HIZ * 0.5) {
+      hiz = MIN_HIZ;
+    }
+    if (mesafe > 1e-3) {
+      vx = f.getX() / mesafe * hiz;
+      vy = f.getY() / mesafe * hiz;
+    }
+    double rotHata = farkRot();
+    double omega = MathUtil.clamp(KP_ROT * rotHata, -MAX_OMEGA, MAX_OMEGA);
+    if (Math.abs(Math.toDegrees(rotHata)) > TOL_DEG && Math.abs(omega) < MIN_OMEGA) {
+      omega = Math.copySign(MIN_OMEGA, rotHata);
+    } else if (Math.abs(Math.toDegrees(rotHata)) <= TOL_DEG) {
+      omega = 0;
+    }
+    // Yavaşlama da sınırlı ama hedefe yetişecek kadar: v² = 2·a·kalan
+    double frenOmega = Math.sqrt(2 * DONUS_IVME * 0.8 * Math.abs(rotHata));
+    omega = MathUtil.clamp(omega, -frenOmega - 0.05, frenOmega + 0.05);
+    omega = omegaSinir.calculate(omega);
     // Konum kestiricisinin çerçevesinde (kamera düzeltmesi dahil)
     swerve.sahaHiziylaSur(vx, vy, omega);
     SmartDashboard.putNumber("Oto/Kalan m", mesafe);

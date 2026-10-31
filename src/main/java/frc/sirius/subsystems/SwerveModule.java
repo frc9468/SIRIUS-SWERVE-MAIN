@@ -114,7 +114,10 @@ public class SwerveModule {
     desired.cosineScale(current);       // açı oturana dek sürüş hızını azalt (dönüş sürer)
     // İleri besleme: kS sürtünmeyi yener (küçük komut da tekeri döndürür), kV hızla orantılı.
     double v = desired.speedMetersPerSecond;
-    double volt = Math.copySign(Ayar.kS(), v) + Ayar.kV() * v;
+    double volt = Math.copySign(Ayar.kS(), v) + Ayar.kV() * v
+        + Ayar.driveP() * (v - driveEnc.getVelocity());
+    hedefHiz = v;
+    hedefAci = desired.angle.getDegrees();
     drive.setVoltage(Math.max(-12.0, Math.min(12.0, volt)));
     steerPid.setSetpoint(desired.angle.getRadians(), ControlType.kPosition);
   }
@@ -143,7 +146,34 @@ public class SwerveModule {
     tut(st.angle.getRadians());
   }
 
+  private double hedefHiz = 0;
+  private double hedefAci = 0;
+  private double uygulananSteerP = Double.NaN;
+  private double uygulananSteerD = Double.NaN;
+
+  public double getHedefHiz() {
+    return hedefHiz;
+  }
+
+  public double getHedefAci() {
+    return hedefAci;
+  }
+
+  /** Canlı PID: Preferences değişince Spark MAX'e yaz (kalıcı değil, açılışta yine uygulanır). */
+  public void pidGuncelle() {
+    double p = Ayar.steerP();
+    double d = Ayar.steerD();
+    if (p != uygulananSteerP || d != uygulananSteerD) {
+      uygulananSteerP = p;
+      uygulananSteerD = d;
+      SparkMaxConfig c = new SparkMaxConfig();
+      c.closedLoop.pid(p, ModuleHw.STEER_I, d);
+      steer.configure(c, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
+    }
+  }
+
   public void stop() {
+    hedefHiz = 0;
     drive.stopMotor();
     steer.stopMotor();
   }

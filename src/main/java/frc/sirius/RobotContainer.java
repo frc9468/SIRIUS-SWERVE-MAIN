@@ -58,6 +58,8 @@ public class RobotContainer {
         () -> driver.leftBumper().getAsBoolean(),     // yavaş kip
         () -> driver.y().getAsBoolean()));            // TURBO: Y basılı tutulunca
 
+    upper.setDefaultCommand(upper.beklemeCommand());
+
     // X basılıyken tekerler çapraz kilitlenir
     driver.x().whileTrue(Commands.run(swerve::xKilit, swerve));
 
@@ -100,11 +102,52 @@ public class RobotContainer {
     otonomSecici.addOption("Deneme sürüşü", denemeSurusu());
     otonomSecici.addOption("Hiçbir şey yapma", Commands.none());
     SmartDashboard.putData("Otonom", otonomSecici);
+    macEkrani();
+  }
+
+  /**
+   * Shuffleboard "MAÇ" sekmesi: sürücünün maçta bakacağı her şey tek ekranda, düzenli.
+   * Ayrıntılar (teker açıları vb.) SmartDashboard sekmesinde kalır.
+   */
+  private void macEkrani() {
+    var tab = edu.wpi.first.wpilibj.shuffleboard.Shuffleboard.getTab("MAÇ");
+    // 1. satır: otonom seçimi + büyük durum ışıkları
+    tab.add("OTONOM", otonomSecici)
+        .withWidget(edu.wpi.first.wpilibj.shuffleboard.BuiltInWidgets.kComboBoxChooser)
+        .withPosition(0, 0).withSize(3, 1);
+    tab.addBoolean("ATIŞA HAZIR", upper::atisHazirMi).withPosition(3, 0).withSize(2, 2);
+    tab.addBoolean("HUB GÖRÜNÜYOR", vision::hedefVarMi).withPosition(5, 0).withSize(2, 2);
+    tab.addBoolean("NİŞAN TAMAM", vision::hizaliMi).withPosition(7, 0).withSize(2, 2);
+    // 2. satır: sayılar
+    tab.addNumber("Hub mesafesi (m)", () -> {
+      double m = vision.getMesafeM();
+      return Double.isNaN(m) ? -1 : Math.round(m * 100) / 100.0;
+    }).withPosition(0, 1).withSize(2, 1);
+    tab.addNumber("Akü (V)", () -> Math.round(edu.wpi.first.wpilibj.RobotController
+        .getBatteryVoltage() * 10) / 10.0).withPosition(0, 2).withSize(2, 1);
+    tab.addString("Sürüş kipi", () -> (Ayar.sahaYonlu() ? "SAHA yönlü" : "ROBOT yönlü"))
+        .withPosition(2, 2).withSize(2, 1);
+    tab.addNumber("Kalan süre (s)", () -> Math.round(DriverStation.getMatchTime()))
+        .withPosition(4, 2).withSize(2, 1);
+    tab.addBoolean("Limelight bağlı", () -> SmartDashboard.getBoolean("Vision/Bagli", false))
+        .withPosition(6, 2).withSize(2, 1);
+    edu.wpi.first.wpilibj.shuffleboard.Shuffleboard.selectTab("MAÇ");
   }
 
   /** Robot.java robotPeriodic'ten çağrılır. */
   public void uzakKontrol() {
-    double no = uzak.getEntry("No").getDouble(0);
+    // Tek satır komut (sıra karışmasın): "no;tur;A;B;C;D"
+    String[] p = uzak.getEntry("Komut").getString("").split(";");
+    double no;
+    try {
+      no = Double.parseDouble(p[0]);
+    } catch (Exception e) {
+      no = -1; // henüz komut yok
+    }
+    if (no == -1) {
+      uzakSonNo = -1;
+      return;
+    }
     if (Double.isNaN(uzakSonNo)) { // açılışta eski komutu çalıştırma
       uzakSonNo = no;
       return;
@@ -113,17 +156,38 @@ public class RobotContainer {
       return;
     }
     uzakSonNo = no;
-    String tur = uzak.getEntry("Tur").getString("");
+    String tur = p.length > 1 ? p[1] : "";
+    double[] v = new double[4];
+    for (int i = 0; i < 4 && i + 2 < p.length; i++) {
+      try {
+        v[i] = Double.parseDouble(p[i + 2]);
+      } catch (Exception e) {
+        v[i] = 0;
+      }
+    }
     if (!DriverStation.isTeleopEnabled()) {
       uzak.getEntry("Durum").setString("RED: robot teleop enabled değil (" + tur + ")");
       return;
     }
-    double a = uzak.getEntry("A").getDouble(0);
-    double b = uzak.getEntry("B").getDouble(0);
-    double c = uzak.getEntry("C").getDouble(0);
-    double d = uzak.getEntry("D").getDouble(0);
+    double a = v[0];
+    double b = v[1];
+    double c = v[2];
+    double d = v[3];
     if (uzakKomut != null) {
       uzakKomut.cancel();
+    }
+    // Güvenlik sınırı: hedef merkezden 1,75 m dışındaysa reddet
+    edu.wpi.first.math.geometry.Translation2d hedefXY = null;
+    if (tur.equals("git")) {
+      hedefXY = swerve.getPose().transformBy(new edu.wpi.first.math.geometry.Transform2d(
+          a, b, new edu.wpi.first.math.geometry.Rotation2d())).getTranslation();
+    } else if (tur.equals("saha")) {
+      hedefXY = new edu.wpi.first.math.geometry.Translation2d(a, b);
+    }
+    if (hedefXY != null && !swerve.guvenliMi(hedefXY)) {
+      uzak.getEntry("Durum").setString("RED: güvenlik sınırı dışı " + hedefXY + " merkez="
+          + swerve.getGuvenliMerkez());
+      return;
     }
     Command k;
     switch (tur) {
@@ -138,11 +202,13 @@ public class RobotContainer {
       case "nisan" -> k = new AimDrive(swerve, vision, () -> 0, () -> 0).withTimeout(3.0);
       case "at" -> k = Commands.parallel(upper.shootWhenReadyCommand(),
           new AimDrive(swerve, vision, () -> 0, () -> 0)).withTimeout(c > 0 ? Math.min(c, 15) : 5);
+      case "isin" -> k = upper.atisHizTestCommand(Math.min(a, 5400)).withTimeout(c > 0 ? Math.min(c, 8) : 4);
       case "al" -> k = upper.intakeCommand().withTimeout(a > 0 ? Math.min(a, 10) : 3);
       case "oto" -> k = (a == 1 ? pozisyonOtonom("Sol", -1.5, 0.0, -25.0, 3.0)
           : a == 2 ? pozisyonOtonom("Sag", -1.5, 0.0, 25.0, 3.0)
           : pozisyonOtonom("Orta", -1.5, 0.0, 0.0, 2.7)).withTimeout(15.0);
       case "sifirla" -> k = Commands.runOnce(swerve::zeroGyro, swerve);
+      case "merkez" -> k = Commands.runOnce(swerve::guvenliMerkeziBurasiYap);
       default -> k = Commands.runOnce(() -> {
         swerve.stop();
         upper.stop();

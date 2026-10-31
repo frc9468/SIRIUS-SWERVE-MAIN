@@ -31,7 +31,7 @@ public final class Constants {
 
   // ---------------- Modül donanımı (MK4i L2, robottaki eski koddan) ----------------
   public static final class ModuleHw {
-    public static final double WHEEL_DIAMETER_M = 0.093; // eski kodda ölçülmüş (aşınmış 4" teker)
+    public static final double WHEEL_DIAMETER_M = 0.0940; // 10-31: 1 m komut → gerçek 97 cm, odometri 96 → düzeltildi // eski kodda ölçülmüş (aşınmış 4" teker)
     public static final double DRIVE_RATIO = 6.75;      // L2: 6.75:1
     public static final double STEER_RATIO = 150.0 / 7.0; // MK4i dönüş: 21.43:1
 
@@ -42,7 +42,7 @@ public final class Constants {
     public static final int STEER_CURRENT_LIMIT_A = 20;
 
     // Dönüş PID (Spark MAX içinde, birim: radyan). Titriyorsa P'yi düşür.
-    public static final double STEER_P = 1.0;
+    public static final double STEER_P = 1.6; // 10-31 yerde: 1.0 → max 8° hata, 1.6 → <1°
     public static final double STEER_I = 0.0;
     public static final double STEER_D = 0.0;
 
