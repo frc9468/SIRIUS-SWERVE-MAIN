@@ -79,6 +79,11 @@ public class AimDrive extends Command {
     if (simdi - hedefZamani > HEDEF_KAYIP_S) {
       hedefVar = false;
     }
+    // Etiket yok ama robot sahadaki yerini biliyor: konuma göre Hub'a dön (sırtı dönükken bile)
+    if (!hedefVar && vision.pozHedefVarMi()) {
+      hedefYawRad = yaw.getRadians() - Math.toRadians(vision.pozAciHataDeg());
+      hedefVar = true;
+    }
 
     double hataRad = 0;
     double omega = 0;

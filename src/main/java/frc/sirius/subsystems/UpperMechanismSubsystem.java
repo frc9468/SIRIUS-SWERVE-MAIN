@@ -58,6 +58,10 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   private static final double ARM_MIN_GUC = 0.06;      // sürtünmeyi aşsın diye alt sınır
   private static final double ARM_TOLERANS_DEG = 3.0;
   private static final double ARM_ZAMAN_ASIMI_S = 3.0; // hedefe varamazsa durur
+  // 10-31: kod yeniden başlarsa kol aşağıdayken "yukarıda" sanılır; tekrar basınca zincir zorlanır.
+  // Koruma: akım bu değeri ARM_ZORLANMA_S boyunca aşarsa kol hemen durur.
+  private static final double ARM_ZORLANMA_A = 15.0;
+  private static final double ARM_ZORLANMA_S = 0.15;
 
   // ---------------- Kol ince ayar: D-pad sağ (+) / sol (-) ----------------
   private static final double ARM_ITME_DEG = 8.0;         // her basışta kol açısı değişimi
@@ -80,6 +84,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   private static final double HAZIR_MIN_RPM = 50;
   private static final double DUSUS_DURDUR_ORAN = 0.06;
   private static final boolean DUSUSTE_BEKLE = true; // false: bir kez hazır olunca durmadan besle
+  // 10-31 sahada: "biri uzun biri kısa". Atıcıya yaslanan top yavaş tekerle yarım hızlanıyordu.
+  // Hızlanırken ve her top sonrası besleme kısa süre TERS döner, top atıcıdan uzaklaşır.
+  private static final double GERI_CEK_HIZ = 0.3;   // besleme ters (FEED_SPEED'in tersi yönde)
+  private static final double GERI_CEK_ILK_S = 0.4; // atış başında
+  private static final double GERI_CEK_ARA_S = 0.15; // her top sonrası
 
   private final SparkMax feederLeft = new SparkMax(FEEDER_LEFT_ID, MotorType.kBrushless);
   private final SparkMax feederRight = new SparkMax(FEEDER_RIGHT_ID, MotorType.kBrushless);
@@ -98,6 +107,9 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   private double shooterI = 0;
   private boolean beslemeBekliyor = false;
   private boolean beslemeKapali = false; // test: atıcı döner, top beslenmez
+  private final Timer geriCekZaman = new Timer();
+  private final Timer atisSuresi = new Timer();
+  private double geriCekSure = 0;
 
   // Son görülen vision mesafesi
   private double sonMesafe = Double.NaN;
@@ -113,6 +125,7 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   private boolean kolHata = false;
   private final Timer kolZaman = new Timer();
   private final Debouncer kolTamamFiltre = new Debouncer(0.2, DebounceType.kRising);
+  private final Debouncer kolZorlanma = new Debouncer(ARM_ZORLANMA_S, DebounceType.kRising);
 
   // Kol ince ayar hedefi (null = ince ayar yok)
   private Double itmeHedefDeg = null;
@@ -125,9 +138,10 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   public UpperMechanismSubsystem() {
     // Anahtar: robot merkezi → Hub MERKEZİ (m). 10-31: eski etiket mesafesi + 0,7 ve eski 1.185
     // çarpanı içine katıldı (davranış aynı). Sahada ölçülünce bu satırlar değişecek.
-    rpmTablosu.put(1.7, 2960.0);
-    rpmTablosu.put(2.7, 3555.0);
-    rpmTablosu.put(3.7, 4150.0);
+    // 10-31 gece sahada ölçüldü (8'de 7 girdi): 2,64 m → 3000. Diğerleri ölçülene kadar tahmin.
+    rpmTablosu.put(1.7, 2600.0);
+    rpmTablosu.put(2.64, 3050.0); // sahada 3000 → 8'de 7, gezerken biraz kısa → +50
+    rpmTablosu.put(3.7, 3600.0);
 
     SmartDashboard.setDefaultNumber("Atis/Hedef RPM", 2500);
     SmartDashboard.setDefaultNumber("Atis/Mesafe m", 2.7);
@@ -229,6 +243,15 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     }
 
     double derece = arm.getEncoder().getPosition();
+    boolean zorlaniyor = kolZorlanma.calculate(arm.getOutputCurrent() > ARM_ZORLANMA_A);
+    if (zorlaniyor && (kolDurum == KolDurum.ACILIYOR || itmeHedefDeg != null)) {
+      arm.set(0);
+      if (kolDurum == KolDurum.ACILIYOR) {
+        kolDurum = KolDurum.ACILDI; // dayandı = ya açıldı ya da zaten açıktı
+      }
+      itmeHedefDeg = null;
+      System.out.println("KOL zorlandı (" + arm.getOutputCurrent() + " A): durduruldu");
+    }
 
     if (kolDurum == KolDurum.ACILIYOR) {
       if (DriverStation.isDisabled()) {
@@ -273,6 +296,7 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     SmartDashboard.putString("Kol/Durum", kolDurum.name());
     SmartDashboard.putNumber("Kol/Derece", derece);
     SmartDashboard.putBoolean("Kol/Hata", kolHata);
+    SmartDashboard.putNumber("Kol/Akim A", arm.getOutputCurrent());
   }
 
   // ---------------- Komutlar ----------------
@@ -328,6 +352,9 @@ public class UpperMechanismSubsystem extends SubsystemBase {
       beslemeBekliyor = false;
       shooterI = 0;
       hazirFiltre.calculate(false);
+      geriCekSure = GERI_CEK_ILK_S;
+      geriCekZaman.restart();
+      atisSuresi.restart();
     }).andThen(run(this::atisDongusu)).finallyDo(this::stop);
   }
 
@@ -374,6 +401,10 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     shooter.setVoltage(SHOOTER_DIR * volt);
 
     double pencere = Math.max(HAZIR_MIN_RPM, HAZIR_ORAN * hedef);
+    // Akü zayıfsa tam hedefe çıkamayabilir: 1,5 s sonra %6 içindeyse yine hazır say
+    if (atisSuresi.hasElapsed(1.5)) {
+      pencere = Math.max(pencere, 0.06 * hedef);
+    }
     boolean hizTamam = hazirFiltre.calculate(Math.abs(hata) <= pencere);
     boolean izin = besleIzni.getAsBoolean();
     if (hizTamam && izin) {
@@ -383,15 +414,24 @@ public class UpperMechanismSubsystem extends SubsystemBase {
       }
       besleniyor = true;
       beslemeBekliyor = false;
-    } else if (besleniyor && DUSUSTE_BEKLE && olculen < hedef * (1.0 - DUSUS_DURDUR_ORAN)) {
+    } else if (besleniyor && DUSUSTE_BEKLE && !beslemeBekliyor
+        && olculen < hedef * (1.0 - DUSUS_DURDUR_ORAN)) {
       beslemeBekliyor = true; // top hızı düşürdü: toparlanana kadar sıradaki topu tut
+      geriCekSure = GERI_CEK_ARA_S;
+      geriCekZaman.restart();
     }
+    boolean geriCek = !geriCekZaman.hasElapsed(geriCekSure) && (!besleniyor || beslemeBekliyor);
     boolean besle = besleniyor && !beslemeBekliyor && !beslemeKapali;
     if (beslemeBekliyor && hizTamam) {
       beslemeBekliyor = false;
     }
-    feederLeft.set(besle ? FEED_SPEED : 0.0);
-    conveyor.set(besle ? CONVEYOR_SPEED : 0.0);
+    if (geriCek && !beslemeKapali) {
+      feederLeft.set(-Math.signum(FEED_SPEED) * GERI_CEK_HIZ); // ters: top atıcıdan uzaklaşır
+      conveyor.set(0.0);
+    } else {
+      feederLeft.set(besle ? FEED_SPEED : 0.0);
+      conveyor.set(besle ? CONVEYOR_SPEED : 0.0);
+    }
 
     SmartDashboard.putNumber("Atis/Hedef (kullanilan) RPM", hedef);
     SmartDashboard.putNumber("Atis/Olculen RPM", olculen);
@@ -399,6 +439,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     SmartDashboard.putBoolean("Atis/Hiz tamam", hizTamam);
     SmartDashboard.putBoolean("Atis/Hizalama izni", izin);
     SmartDashboard.putBoolean("Atis/Hazir", besle);
+  }
+
+  /** Kuru deneme: true iken atış komutları besleme yapmaz (top atılmaz). */
+  public void setKuru(boolean kuru) {
+    beslemeKapali = kuru;
   }
 
   /** Test: atıcıyı verilen RPM'de döndürür, BESLEMEZ (top atılmaz). Hız kontrolünü ölçmek için. */

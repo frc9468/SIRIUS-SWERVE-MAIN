@@ -64,9 +64,15 @@ public class SwerveSubsystem extends SubsystemBase {
   /** Start tuşu: robotun şu anki yönü "ileri" olur. */
   public void zeroGyro() {
   gyroSifirSayac++;
+  Pose2d once = getPose();
   gyro.setYaw(0);
-  odometry.resetPosition(getYaw(), getPositions(),
-      new Pose2d(getPose().getTranslation(), new Rotation2d()));
+  if (sahaKonumuVar) {
+    // Sahadaki konum/yön korunur: yalnız sürücünün "ileri"si değişir (kamera nişanı bozulmaz)
+    odometry.resetPosition(getYaw(), getPositions(), once);
+  } else {
+    odometry.resetPosition(getYaw(), getPositions(),
+        new Pose2d(once.getTranslation(), new Rotation2d()));
+  }
 }
 
   /**
@@ -170,14 +176,13 @@ public class SwerveSubsystem extends SubsystemBase {
   /** Limelight saha konumu (wpiblue). İlk görüşte konum doğrudan oraya atlar. */
   public void kameraKonumu(Pose2d poz, double zamanS, double ortMesafeM, int etiketSayisi) {
     if (!sahaKonumuVar) {
-      // Güvenlik merkezini de aynı sıçramayla taşı
-      Pose2d eski = getPose();
-      Pose2d merkezEski = new Pose2d(guvenliMerkez, new Rotation2d());
-      Pose2d merkezYeni = poz.transformBy(new edu.wpi.first.math.geometry.Transform2d(eski, merkezEski));
-      guvenliMerkez = merkezYeni.getTranslation();
       odometry.resetPosition(getYaw(), getPositions(), poz);
       sahaKonumuVar = true;
       System.out.println("KONUM ilk kamera konumu: " + poz);
+      return;
+    }
+    // Hızlı dönerken görüntü bulanık: ölçümü atla (180°/s üstü)
+    if (Math.abs(gyro.getAngularVelocityZWorld().getValueAsDouble()) > 180) {
       return;
     }
     // Uzaktaysa / tek etiketse daha az güven
@@ -194,12 +199,75 @@ public class SwerveSubsystem extends SubsystemBase {
     guvenliMerkez = getPose().getTranslation();
   }
 
+  // Antrenman alanı (saha koordinatı, mavi Hub 26 etiketinin önü): robot merkezi etiketten 2,4 m
+  // (tamponlar arası ~2 m). Kamera konum verince merkez buraya sabitlenir; kod yeniden başlasa da
+  // kaymaz. Potaya en fazla ETIKET_X - 1.0 m'ye kadar yaklaşılır.
+  // Hub yüz ortası etiketleri: {id, x, y, yüzün baktığı yön derece} (2026-rebuilt-welded)
+  private static final double[][] YUZ_ORTA = {
+      {4, 11.312, 4.035, 180}, {10, 12.519, 4.035, 0}, {2, 11.915, 4.638, 90},
+      {5, 11.915, 3.431, 270}, {20, 5.229, 4.035, 0}, {26, 4.022, 4.035, 180},
+      {18, 4.626, 3.431, 270}, {21, 4.626, 4.638, 90}};
+  // Yan etiket → aynı yüzün orta etiketi
+  private static final int[][] YAN_ORTA = {{3, 4}, {9, 10}, {11, 2}, {8, 5}, {19, 20}, {25, 26},
+      {24, 21}, {27, 18}};
+  private static final double MERKEZ_UZAKLIK_M = 2.4; // robot merkezi ↔ etiket (tamponlar ~2 m)
+  private static final double POTA_YAKIN_M = 1.0;      // robot merkezi etikete bundan yakın olamaz
+  private Translation2d yuzNokta = null;  // görülen yüzün orta etiketi
+  private Translation2d yuzNormal = null; // yüzden dışarı birim vektör
+
+  /** İlk görülen etiketin yüzüne göre güvenli alan merkezini kurar. */
+  public void antrenmanYuzu(int tid) {
+    if (yuzNokta != null) {
+      return;
+    }
+    int orta = tid;
+    for (int[] e : YAN_ORTA) {
+      if (e[0] == tid) {
+        orta = e[1];
+      }
+    }
+    for (double[] y : YUZ_ORTA) {
+      if ((int) y[0] == orta) {
+        yuzNokta = new Translation2d(y[1], y[2]);
+        yuzNormal = new Translation2d(1, 0).rotateBy(Rotation2d.fromDegrees(y[3]));
+        guvenliMerkez = yuzNokta.plus(yuzNormal.times(MERKEZ_UZAKLIK_M));
+        System.out.println("GUVENLIK yüz " + orta + " merkez " + guvenliMerkez);
+      }
+    }
+  }
+
   public boolean guvenliMi(Translation2d hedef) {
-    return hedef.getDistance(guvenliMerkez) <= GUVENLI_R;
+    return guvenliMi(hedef, GUVENLI_R);
+  }
+
+  public boolean guvenliMi(Translation2d hedef, double r) {
+    if (hedef.getDistance(guvenliMerkez) > r) {
+      return false;
+    }
+    if (yuzNokta == null) {
+      return true;
+    }
+    // Potaya doğru (yüz normali boyunca) uzaklık en az POTA_YAKIN_M
+    Translation2d d = hedef.minus(yuzNokta);
+    return d.getX() * yuzNormal.getX() + d.getY() * yuzNormal.getY() >= POTA_YAKIN_M;
   }
 
   public Translation2d getGuvenliMerkez() {
     return guvenliMerkez;
+  }
+
+  /** Robotun saha çerçevesindeki hızı (m/s), konum kestiricisinin açısıyla. */
+  public Translation2d getSahaHizi() {
+    SwerveModuleState[] st = new SwerveModuleState[4];
+    for (int i = 0; i < 4; i++) {
+      st[i] = modules[i].getState();
+    }
+    ChassisSpeeds c = Chassis.KINEMATICS.toChassisSpeeds(st);
+    if (Chassis.ON_TERS) {
+      c = new ChassisSpeeds(-c.vxMetersPerSecond, -c.vyMetersPerSecond, c.omegaRadiansPerSecond);
+    }
+    return new Translation2d(c.vxMetersPerSecond, c.vyMetersPerSecond)
+        .rotateBy(getPose().getRotation());
   }
 
   public boolean sahaKonumuVarMi() {

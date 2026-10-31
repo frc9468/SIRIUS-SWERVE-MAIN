@@ -16,6 +16,7 @@ import frc.sirius.commands.OtoGit;
 import frc.sirius.commands.TeleopSwerve;
 import frc.sirius.subsystems.LedSubsystem;
 import frc.sirius.subsystems.SwerveSubsystem;
+import edu.wpi.first.wpilibj.GenericHID.RumbleType;
 import frc.sirius.subsystems.UpperMechanismSubsystem;
 import frc.sirius.subsystems.VisionSubsystem;
 
@@ -46,8 +47,11 @@ public class RobotContainer {
 
   public RobotContainer() {
     // Etiket görünüyorsa hizalı olana kadar bekle, görünmüyorsa beklemeden besle.
-    upper.setVision(vision::getMesafeM, () -> !vision.hedefVarMi() || vision.hizaliMi());
+    upper.setVision(vision::getMesafeM, vision::atisIcinHizaliMi);
+    vision.setPozKaynagi(swerve::getPose, swerve::sahaKonumuVarMi);
+    vision.setSahaHizi(swerve::getSahaHizi);
     vision.setKonumAlici(swerve::kameraKonumu);
+    vision.setYuzAlici(swerve::antrenmanYuzu);
 
     // Xbox: çubuk ileri = negatif Y, sola = negatif X → işaretleri çeviriyoruz.
     swerve.setDefaultCommand(new TeleopSwerve(
@@ -56,7 +60,7 @@ public class RobotContainer {
         () -> -driver.getLeftX(),   // sağ/sol
         () -> -driver.getRightX(),  // dönüş
         () -> driver.leftBumper().getAsBoolean(),     // yavaş kip
-        () -> driver.y().getAsBoolean()));            // TURBO: Y basılı tutulunca
+        () -> driver.rightBumper().getAsBoolean()));  // TURBO: RB basılı (işaret parmağı, çubuktan el kalkmaz)
 
     upper.setDefaultCommand(upper.beklemeCommand());
 
@@ -84,8 +88,8 @@ public class RobotContainer {
     // B: sabit güçle (%80) at
     driver.b().whileTrue(upper.shootCommand());
 
-    // RB: sadece nişan al
-    driver.rightBumper().whileTrue(
+    // Y: sadece nişan al (sürerken potaya dön)
+    driver.y().whileTrue(
         new AimDrive(swerve, vision, () -> -driver.getLeftY(), () -> -driver.getLeftX()));
 
     // Start = gyro sıfırla
@@ -136,6 +140,17 @@ public class RobotContainer {
 
   /** Robot.java robotPeriodic'ten çağrılır. */
   public void uzakKontrol() {
+    // Kol titreşimi: atış hazır ve top gidiyor → hafif titreşim (sürücü ekrana bakmadan bilir)
+    driver.getHID().setRumble(RumbleType.kBothRumble,
+        DriverStation.isTeleopEnabled() && upper.atisHazirMi() ? 0.4 : 0.0);
+    // Sürekli güvenlik: uzaktan komut çalışırken robot sınırı 15 cm aşarsa hemen dur
+    if (uzakKomut != null && uzakKomut.isScheduled()
+        && !swerve.guvenliMi(swerve.getPose().getTranslation(), SwerveSubsystem.GUVENLI_R + 0.15)) {
+      uzakKomut.cancel();
+      swerve.stop();
+      upper.stop();
+      uzak.getEntry("Durum").setString("DURDU: güvenlik sınırı aşıldı " + swerve.getPose());
+    }
     // Tek satır komut (sıra karışmasın): "no;tur;A;B;C;D"
     String[] p = uzak.getEntry("Komut").getString("").split(";");
     double no;
@@ -203,10 +218,21 @@ public class RobotContainer {
       case "at" -> k = Commands.parallel(upper.shootWhenReadyCommand(),
           new AimDrive(swerve, vision, () -> 0, () -> 0)).withTimeout(c > 0 ? Math.min(c, 15) : 5);
       case "isin" -> k = upper.atisHizTestCommand(Math.min(a, 5400)).withTimeout(c > 0 ? Math.min(c, 8) : 4);
+      case "gezat" -> { // test: sağa sola gezerken kilitlen + at (A = tepe hız m/s)
+        double tepe = Math.min(Math.abs(a), 1.5);
+        edu.wpi.first.wpilibj.Timer tz = new edu.wpi.first.wpilibj.Timer();
+        double olcek = frc.sirius.Constants.ModuleHw.MAX_SPEED_MPS * 0.5;
+        k = Commands.parallel(upper.shootWhenReadyCommand(),
+            new AimDrive(swerve, vision, () -> 0,
+                () -> tepe * Math.sin(2 * Math.PI * tz.get() / 2.4) / olcek))
+            .beforeStarting(tz::restart).withTimeout(c > 0 ? Math.min(c, 10) : 6);
+      }
       case "al" -> k = upper.intakeCommand().withTimeout(a > 0 ? Math.min(a, 10) : 3);
       case "oto" -> k = (a == 1 ? pozisyonOtonom("Sol", -1.5, 0.0, -25.0, 3.0)
           : a == 2 ? pozisyonOtonom("Sag", -1.5, 0.0, 25.0, 3.0)
-          : pozisyonOtonom("Orta", -1.5, 0.0, 0.0, 2.7)).withTimeout(15.0);
+          : pozisyonOtonom("Orta", -1.5, 0.0, 0.0, 2.7)).withTimeout(15.0)
+          .beforeStarting(() -> upper.setKuru(d == 1))
+          .finallyDo(() -> upper.setKuru(false));
       case "sifirla" -> k = Commands.runOnce(swerve::zeroGyro, swerve);
       case "merkez" -> k = Commands.runOnce(swerve::guvenliMerkeziBurasiYap);
       default -> k = Commands.runOnce(() -> {

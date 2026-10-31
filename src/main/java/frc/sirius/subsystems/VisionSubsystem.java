@@ -61,6 +61,11 @@ public class VisionSubsystem extends SubsystemBase {
   }
 
   private KonumAlici konumAlici;
+  private java.util.function.IntConsumer yuzAlici;
+
+  public void setYuzAlici(java.util.function.IntConsumer a) {
+    yuzAlici = a;
+  }
 
   public void setKonumAlici(KonumAlici a) {
     konumAlici = a;
@@ -156,14 +161,18 @@ public class VisionSubsystem extends SubsystemBase {
       // botpose_wpiblue: [x, y, z, roll, pitch, yaw(derece), gecikme, etiket sayısı, ...]
       double[] bp = tablo.getEntry("botpose_wpiblue").getDoubleArray(new double[0]);
       boolean konumVar = bp.length >= 8 && bp[7] >= 1 && (bp[0] != 0 || bp[1] != 0);
+      if (konumVar && yuzAlici != null) {
+        yuzAlici.accept(tid);
+      }
       if (konumVar && bp.length >= 10 && bp[9] < 5.0 && konumAlici != null) {
         konumAlici.accept(new edu.wpi.first.math.geometry.Pose2d(bp[0], bp[1],
             edu.wpi.first.math.geometry.Rotation2d.fromDegrees(bp[5])),
             edu.wpi.first.wpilibj.Timer.getFPGATimestamp() - bp[6] / 1000.0, bp[9], (int) bp[7]);
       }
       if (konumVar) {
-        double dx = hubX - bp[0];
-        double dy = HUB_Y - bp[1];
+        double[] sh = sanalHub(bp[0], bp[1]);
+        double dx = sh[0] - bp[0];
+        double dy = sh[1] - bp[1];
         double hubYonDeg = Math.toDegrees(Math.atan2(dy, dx));
         // tx > 0 = hedef sağda (Limelight işaretiyle aynı)
         tx = normalize(bp[5] - hubYonDeg) - TX_OFFSET_DEG;
@@ -220,9 +229,78 @@ public class VisionSubsystem extends SubsystemBase {
     return tx;
   }
 
-  /** Robot merkezi → Hub merkezi (m). Yoksa NaN. */
+  // Konum kestiricisi (teker + gyro + kamera): etiket görünmese de Hub'a yön ve mesafe verir
+  private java.util.function.Supplier<edu.wpi.first.math.geometry.Pose2d> poz;
+  private java.util.function.BooleanSupplier pozGecerli = () -> false;
+
+  public void setPozKaynagi(java.util.function.Supplier<edu.wpi.first.math.geometry.Pose2d> p,
+      java.util.function.BooleanSupplier gecerli) {
+    poz = p;
+    pozGecerli = gecerli;
+  }
+
+  // Sürerken atış: top robotun hızını taşır. Nişan "sanal Hub"a alınır: Hub - hız × uçuş süresi.
+  private java.util.function.Supplier<edu.wpi.first.math.geometry.Translation2d> sahaHizi =
+      () -> new edu.wpi.first.math.geometry.Translation2d();
+
+  public void setSahaHizi(
+      java.util.function.Supplier<edu.wpi.first.math.geometry.Translation2d> h) {
+    sahaHizi = h;
+  }
+
+  /** Uçuş süresi tahmini (s), mesafeye göre. Preferences Atis/UcusSabit + Atis/UcusEgim × m. */
+  private static double ucusSuresi(double m) {
+    edu.wpi.first.wpilibj.Preferences.initDouble("Atis/UcusSabitS", 0.25);
+    edu.wpi.first.wpilibj.Preferences.initDouble("Atis/UcusEgimSm", 0.17);
+    return edu.wpi.first.wpilibj.Preferences.getDouble("Atis/UcusSabitS", 0.25)
+        + edu.wpi.first.wpilibj.Preferences.getDouble("Atis/UcusEgimSm", 0.17) * m;
+  }
+
+  /** Sanal Hub: gerçek merkezden robot hızı × uçuş süresi kadar geride (wpiblue). */
+  private double[] sanalHub(double rx, double ry) {
+    double hx = kirmiziHub ? KIRMIZI_HUB_X : MAVI_HUB_X;
+    double hy = HUB_Y;
+    var v = sahaHizi.get();
+    double t = ucusSuresi(Math.hypot(hx - rx, hy - ry));
+    return new double[] {hx - v.getX() * t, hy - v.getY() * t};
+  }
+
+  /** Etiket görünmüyor ama robot sahadaki yerini biliyor. */
+  public boolean pozHedefVarMi() {
+    return !hedefVar && poz != null && pozGecerli.getAsBoolean();
+  }
+
+  /** Konuma göre Hub merkezi açı hatası (tx gibi: + = hedef sağda). */
+  public double pozAciHataDeg() {
+    var p = poz.get();
+    double[] sh = sanalHub(p.getX(), p.getY());
+    double yon = Math.toDegrees(Math.atan2(sh[1] - p.getY(), sh[0] - p.getX()));
+    return normalize(p.getRotation().getDegrees() - yon) - TX_OFFSET_DEG;
+  }
+
+  public double pozMesafeM() {
+    var p = poz.get();
+    double[] sh = sanalHub(p.getX(), p.getY());
+    return Math.hypot(sh[0] - p.getX(), sh[1] - p.getY());
+  }
+
+  /** Robot merkezi → Hub merkezi (m). Etiket yoksa konumdan; o da yoksa NaN. */
   public double getMesafeM() {
-    return mesafe;
+    if (!Double.isNaN(mesafe)) {
+      return mesafe;
+    }
+    return pozHedefVarMi() ? pozMesafeM() : Double.NaN;
+  }
+
+  /** Besleme izni: etiket varsa ona hizalı mı, yoksa konuma göre hizalı mı, ikisi de yoksa serbest. */
+  public boolean atisIcinHizaliMi() {
+    if (hedefVar) {
+      return hizaliMi();
+    }
+    if (pozHedefVarMi()) {
+      return Math.abs(pozAciHataDeg()) < 2.0;
+    }
+    return true;
   }
 
   public boolean hizaliMi() {
