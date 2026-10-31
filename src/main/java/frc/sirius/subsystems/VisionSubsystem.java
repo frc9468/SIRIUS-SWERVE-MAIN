@@ -278,6 +278,26 @@ public class VisionSubsystem extends SubsystemBase {
     return normalize(p.getRotation().getDegrees() - yon) - TX_OFFSET_DEG;
   }
 
+  /**
+   * Robot kayarken Hub yönünün değişim hızı (rad/s, + = sola). Nişan buna ileri besleme yapar,
+   * böylece arkadan yetişmeye çalışmaz. Konum yoksa 0.
+   */
+  public double hedefAciHiziRadS() {
+    if (poz == null || !pozGecerli.getAsBoolean()) {
+      return 0;
+    }
+    var p = poz.get();
+    double[] sh = sanalHub(p.getX(), p.getY());
+    double rx = sh[0] - p.getX();
+    double ry = sh[1] - p.getY();
+    double r2 = rx * rx + ry * ry;
+    if (r2 < 0.25) {
+      return 0;
+    }
+    var v = sahaHizi.get();
+    return (-rx * v.getY() + ry * v.getX()) / r2;
+  }
+
   public double pozMesafeM() {
     var p = poz.get();
     double[] sh = sanalHub(p.getX(), p.getY());

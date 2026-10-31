@@ -101,6 +101,10 @@ public class AimDrive extends Command {
     } else {
       pid.reset();
     }
+    // İleri besleme: kayarken Hub yönü dönüyor, robot onunla birlikte dönsün
+    if (hedefVar) {
+      omega = MathUtil.clamp(omega + vision.hedefAciHiziRadS(), -MAX_OMEGA, MAX_OMEGA);
+    }
     omega = omegaSinir.calculate(omega);
 
     SmartDashboard.putNumber("Aim/Hata derece", Math.toDegrees(hataRad));
