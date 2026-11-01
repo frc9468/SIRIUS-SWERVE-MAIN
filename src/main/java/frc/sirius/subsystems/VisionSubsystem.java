@@ -299,7 +299,9 @@ public class VisionSubsystem extends SubsystemBase {
   // Her pota yüzünün ORTA etiketi (wpiblue x, y): resmi 2026 haritası. Hub merkezi bunların tam
   // arkasında. id, x, y
   private static final double[][] ORTA_ETIKETLER = {
-      {26, 4.022, 4.035}, {20, 5.229, 4.035}, {21, 4.626, 4.638}, {18, 4.626, 3.431},
+      // 11-01 ETKINLIK SAHASI: mavi ön yüzde 25 ORTADA, 26 sağda (resmi haritada 26 ortada). Limelight
+      // haritası da buna göre (rebuilt2026_etkinlik.fmap). Resmi sahada {26, 4.022, 4.035} yapın.
+      {25, 4.022, 4.035}, {20, 5.229, 4.035}, {21, 4.626, 4.638}, {18, 4.626, 3.431},
       {10, 12.519, 4.035}, {4, 11.312, 4.035}, {2, 11.915, 4.638}, {5, 11.915, 3.431}};
 
   /**
