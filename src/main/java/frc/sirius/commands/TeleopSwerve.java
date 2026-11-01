@@ -34,6 +34,8 @@ public class TeleopSwerve extends Command {
   private int kayit = 0;
   private int gorulenSifir = -1;
   private boolean oncekiTampon = false;
+  // Akü voltajı: düşüşü hemen al, toparlanmayı yavaş (hız ↔ voltaj salınımı olmasın)
+  private double akuFiltre = 12.5;
   private Double hedefYon = null; // radyan; null = yön tutma beklemede
   private double ivme = Double.NaN;
   private double donusIvme = Double.NaN;
@@ -85,10 +87,14 @@ public class TeleopSwerve extends Command {
             : Ayar.hizCarpan();
     // Akü 9 V altına inince hızı kıs: brownout (10-25 kaydında 6 kez) robotu
     // sarsar.
+    // 11-01: düşük aküde (maçta şarj yok) eski 9 V'ta ani %60 kesme sarsıntı yapıyordu. Artık
+    // 10 V'tan 7,5 V'a doğru hız yumuşakça %45'e iner; brownout ve takırtı azalır.
     double volt = RobotController.getBatteryVoltage();
-    if (volt < 9.0) {
-      scale = Math.min(scale, 0.6);
-    }
+    akuFiltre = volt < akuFiltre ? akuFiltre + 0.5 * (volt - akuFiltre)
+        : akuFiltre + 0.02 * (volt - akuFiltre);
+    double akuCarpan = MathUtil.clamp(0.45 + 0.55 * (akuFiltre - 7.5) / 2.5, 0.45, 1.0);
+    scale = Math.min(scale, akuCarpan);
+    SmartDashboard.putNumber("Surus/Aku carpani", akuCarpan);
     SmartDashboard.putString("Surus/Kip", (Ayar.sahaYonlu() ? "SAHA" : "ROBOT")
         + (yavas ? " · YAVAŞ" : turboAcik ? " · TURBO" : ""));
     SmartDashboard.putNumber("Surus/Aku V", volt);

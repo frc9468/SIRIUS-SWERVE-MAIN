@@ -10,6 +10,12 @@ public class Robot extends TimedRobot {
 
   public Robot() {
     KaraKutu.baslat(); // maç kaydı: her şey /home/lvuser/logs/*.wpilog'a
+    // Brownout eşiği 6,75 → 6,3 V (roboRIO 2): şarjsız aküde motorlar her anlık düşüşte kesilmesin
+    try {
+      edu.wpi.first.wpilibj.RobotController.setBrownoutVoltage(6.3);
+    } catch (Throwable t) {
+      System.out.println("Brownout esigi ayarlanamadi (roboRIO 1?): " + t);
+    }
     Ayar.eskiyiTasi();
     container = new RobotContainer();
   }

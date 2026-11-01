@@ -38,7 +38,7 @@ public final class Constants {
     public static final boolean DRIVE_INVERTED = false;
     public static final boolean STEER_INVERTED = true;  // MK4i'de dönüş motoru ters (standart)
 
-    public static final int DRIVE_CURRENT_LIMIT_A = 45; // 10-25: 6 brownout → 50'den indirildi
+    public static final int DRIVE_CURRENT_LIMIT_A = 38; // 11-01 Q19: ~1000 brownout → 45'ten 38
     public static final int STEER_CURRENT_LIMIT_A = 20;
 
     // Dönüş PID (Spark MAX içinde, birim: radyan). Titriyorsa P'yi düşür.
