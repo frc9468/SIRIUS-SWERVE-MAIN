@@ -87,8 +87,9 @@ public class RobotContainer {
     // A: sıkışmayı aç / dışarı at (roller + konveyör + besleme ters)
     driver.a().whileTrue(upper.ejectCommand());
 
-    // B: sabit güçle (%80) at
-    driver.b().whileTrue(upper.shootCommand());
+    // B: MANUEL atış (kamera yok): robotu potaya elle çevir, potadan ~2,6 m'de bas.
+    // Sabit mesafe hızına çıkar, hız tamam olunca besler. Sürüş serbest.
+    driver.b().whileTrue(upper.manuelAtisCommand());
 
     // Y: sadece nişan al (sürerken potaya dön)
     driver.y().whileTrue(
