@@ -9,6 +9,7 @@ public class Robot extends TimedRobot {
   private Command autonomousCommand;
 
   public Robot() {
+    KaraKutu.baslat(); // maç kaydı: her şey /home/lvuser/logs/*.wpilog'a
     Ayar.eskiyiTasi();
     container = new RobotContainer();
   }
@@ -17,15 +18,18 @@ public class Robot extends TimedRobot {
   public void robotPeriodic() {
     container.uzakKontrol();
     CommandScheduler.getInstance().run();
+    KaraKutu.periyodik();
   }
 
   @Override
   public void disabledInit() {
+    KaraKutu.olay("DISABLED");
     container.stopDrive();
   }
 
   @Override
   public void autonomousInit() {
+    KaraKutu.olay("OTONOM");
     container.resyncModules();
     // Shuffleboard'daki "Otonom" listesinden seçileni başlat
     autonomousCommand = container.getAutonomousCommand();
@@ -36,6 +40,7 @@ public class Robot extends TimedRobot {
 
   @Override
   public void teleopInit() {
+    KaraKutu.olay("TELEOP");
     // Otonom hâlâ çalışıyorsa bitir (cancelAll hepsini iptal eder)
     CommandScheduler.getInstance().cancelAll();
     // Dönüş motorlarının göreli enkoderini mutlak enkoderden (CANcoder) yeniden al.

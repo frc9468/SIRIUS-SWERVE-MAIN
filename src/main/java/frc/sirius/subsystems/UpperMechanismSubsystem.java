@@ -96,7 +96,6 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   // Hızlanırken ve her top sonrası besleme kısa süre TERS döner, top atıcıdan uzaklaşır.
   private static final double GERI_CEK_HIZ = 0.3;   // besleme ters (FEED_SPEED'in tersi yönde)
   private static final double GERI_CEK_ILK_S = 0.4; // atış başında
-  private static final double GERI_CEK_ARA_S = 0.15; // her top sonrası
 
   private final SparkMax feederLeft = new SparkMax(FEEDER_LEFT_ID, MotorType.kBrushless);
   private final SparkMax feederRight = new SparkMax(FEEDER_RIGHT_ID, MotorType.kBrushless);
@@ -256,6 +255,19 @@ public class UpperMechanismSubsystem extends SubsystemBase {
 
   @Override
   public void periodic() {
+    // Kara kutu: atıcı/besleme motorları (iki atıcı motorunun hızı ayrı: biri kayarsa görünür)
+    frc.sirius.KaraKutu.sayi("Atici/RPM ID2", shooter.getEncoder().getVelocity());
+    frc.sirius.KaraKutu.sayi("Atici/RPM ID3", shooter2.getEncoder().getVelocity());
+    frc.sirius.KaraKutu.sayi("Atici/Akim ID2", shooter.getOutputCurrent());
+    frc.sirius.KaraKutu.sayi("Atici/Akim ID3", shooter2.getOutputCurrent());
+    frc.sirius.KaraKutu.sayi("Atici/Sicaklik ID2", shooter.getMotorTemperature());
+    frc.sirius.KaraKutu.sayi("Atici/Sicaklik ID3", shooter2.getMotorTemperature());
+    frc.sirius.KaraKutu.sayi("Atici/Cikis ID2", shooter.getAppliedOutput());
+    frc.sirius.KaraKutu.sayi("Besleme/Cikis", feederLeft.getAppliedOutput());
+    frc.sirius.KaraKutu.sayi("Besleme/Akim", feederLeft.getOutputCurrent());
+    frc.sirius.KaraKutu.sayi("Konveyor/Akim", conveyor.getOutputCurrent());
+    frc.sirius.KaraKutu.sayi("Atici/Hata ID2", shooter.getFaults().rawBits);
+    frc.sirius.KaraKutu.sayi("Atici/Uyari ID2", shooter.getWarnings().rawBits);
     // Test için: kolu elle kapatıp Shuffleboard'dan bu kutuyu işaretle, kol tekrar açılabilir.
     if (SmartDashboard.getBoolean("Kol/Testi sifirla", false)) {
       SmartDashboard.putBoolean("Kol/Testi sifirla", false);
@@ -469,8 +481,10 @@ public class UpperMechanismSubsystem extends SubsystemBase {
       }
     } else if (!beslemeBekliyor) {
       if (disarida || !devam) {
-        beslemeBekliyor = true; // sıradaki topu tut, topu atıcıdan biraz geri çek
-        geriCekSure = GERI_CEK_ARA_S;
+        // Sıradaki topu tut: yalnız dur. 11-01 pit: her topta geri çevirmek besleyici/konveyörde
+        // takırtı yaptı (ileri-geri-ileri yön değişimi), o yüzden top arası geri çekme yok.
+        beslemeBekliyor = true;
+        geriCekSure = 0;
         geriCekZaman.restart();
         sonDurusZaman.restart();
       }
@@ -489,6 +503,9 @@ public class UpperMechanismSubsystem extends SubsystemBase {
           SmartDashboard.getNumber("Atis/Kullanilan mesafe", -1), hedef, sonOlculen,
           100.0 * (sonOlculen - hedef) / hedef));
       SmartDashboard.putString("Atis/Top kaydi", topKaydi.toString());
+      frc.sirius.KaraKutu.olay(String.format("TOP %d mesafe %.2f hedef %.0f cikis %.0f (%+.1f%%)",
+          topSayisi, SmartDashboard.getNumber("Atis/Kullanilan mesafe", -1), hedef, sonOlculen,
+          100.0 * (sonOlculen - hedef) / hedef));
       SmartDashboard.putNumber("Atis/Top sayisi", topSayisi);
     }
     sonOlculen = olculen;

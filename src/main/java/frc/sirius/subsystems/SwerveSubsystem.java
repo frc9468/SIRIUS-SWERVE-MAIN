@@ -285,6 +285,10 @@ public class SwerveSubsystem extends SubsystemBase {
   @Override
   public void periodic() {
     odometry.update(getYaw(), getPositions());
+    frc.sirius.KaraKutu.sayi("Konum/X", getPose().getX());
+    frc.sirius.KaraKutu.sayi("Konum/Y", getPose().getY());
+    frc.sirius.KaraKutu.sayi("Konum/Derece", getPose().getRotation().getDegrees());
+    frc.sirius.KaraKutu.sayi("Konum/Hiz", getSahaHizi().getNorm());
     saha.setRobotPose(getPose());
     ofsetIstegi();
     double g = getYaw().getDegrees();
