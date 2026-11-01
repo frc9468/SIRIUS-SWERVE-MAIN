@@ -75,15 +75,23 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   // kS + kV ileri besleme + P + I (kalıcı hatayı sıfırlar) + büyük açıkta tam güç (top sonrası toparlanma).
   private static final double SHOOTER_KS = 0.15;              // V, sürtünme
   private static final double SHOOTER_KV = 12.0 / 5676.0;     // V / rpm
-  private static final double SHOOTER_KP = 0.003;             // V / rpm
-  private static final double SHOOTER_KI = 0.004;             // V / (rpm·s)
-  private static final double SHOOTER_I_MAX_V = 3.0;
-  private static final double BANG_ESIK_RPM = 400; // 10-31: 250'de +109 rpm aşım            // bu kadar düşükse 12 V ile toparlan
-  // Hazır: hedefin ±%3'ü (en az 50 rpm). Beslerken %6'dan fazla düşerse besleme bekler.
-  private static final double HAZIR_ORAN = 0.02; // 10-31: toparlanma asiminda cikan toplar uzun gidiyordu
-  private static final double HAZIR_MIN_RPM = 40;
-  private static final double DUSUS_DURDUR_ORAN = 0.06;
-  private static final boolean DUSUSTE_BEKLE = true; // false: bir kez hazır olunca durmadan besle
+  // 11-01 gece (simülasyonla): "ileri geri" dağılmanın kökü eski hazır penceresiydi. Atış başladıktan
+  // 1,5 s sonra pencere %6'ya açılıyordu → 3. toptan sonrası %6'ya kadar hızlı/yavaş çıkıyordu
+  // (menzilde ±30 cm). Yaklaşırken volan hedefin üstünde kalıp yine pencereye giriyordu → uzun.
+  // Şimdi: her top hedefin -%2,5 / +%1,5 aralığında çıkar; dışına çıkınca besleme durur, bekler.
+  private static final double SHOOTER_KP = 0.02;              // V / rpm (hedefin altında) — sim: 0.008 yavaş toparlanıyordu
+  private static final double SHOOTER_KP_FREN = 0.025;        // V / rpm (hedefin üstünde: yavaşla)
+  private static final double SHOOTER_KI = 0.004;             // V / (rpm·s), yalnız hedefe yakınken
+  private static final double SHOOTER_I_MAX_V = 1.5;
+  private static final double BANG_ORAN = 0.03;   // hedefin %3'ünden fazla düşükse 12 V (top sonrası hızlı toparlanma)
+  private static final double BANG_MIN_RPM = 90;
+  private static final double HAZIR_ALT_ORAN = 0.025;  // hedefin bu kadar altına kadar "hazır"
+  private static final double HAZIR_ALT_MIN = 45;      // enkoder çözünürlüğü ~45 rpm, en az bir adım
+  private static final double HAZIR_UST_ORAN = 0.015;  // hedefin üstü: uzun gitmesin diye dar
+  private static final double HAZIR_UST_MIN = 30;
+  private static final double DUR_ALT_ORAN = 0.03;     // beslerken bundan fazla düşerse sıradaki top bekler
+  private static final double DUR_UST_ORAN = 0.02;     // beslerken bundan fazla hızlıysa (yaklaşırken) bekler
+  private static final double HAZIR_BEKLE_S = 0.08;    // pencerede bu kadar kalınca besle
   // 10-31 sahada: "biri uzun biri kısa". Atıcıya yaslanan top yavaş tekerle yarım hızlanıyordu.
   // Hızlanırken ve her top sonrası besleme kısa süre TERS döner, top atıcıdan uzaklaşır.
   private static final double GERI_CEK_HIZ = 0.3;   // besleme ters (FEED_SPEED'in tersi yönde)
@@ -101,7 +109,12 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   // Mesafe (Vision/Mesafe m) -> RPM. ÖRNEK DEĞERLER: kendi ölçümlerinle değiştir.
   private final InterpolatingDoubleTreeMap rpmTablosu = new InterpolatingDoubleTreeMap();
 
-  private final Debouncer hazirFiltre = new Debouncer(0.15, DebounceType.kRising);
+  private final Debouncer hazirFiltre = new Debouncer(HAZIR_BEKLE_S, DebounceType.kRising);
+  private final Timer sonDurusZaman = new Timer();
+  // Top kaydı (sahada ne olduğunu görmek için): her topun çıkış hızı / hedefi / mesafesi
+  private int topSayisi = 0;
+  private final StringBuilder topKaydi = new StringBuilder();
+  private double sonOlculen = 0;
   private boolean besleniyor = false;
   private boolean atisAktif = false;
   private double shooterI = 0;
@@ -134,17 +147,23 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   // Vision bağlantısı (RobotContainer'da setVision ile verilir)
   private DoubleSupplier mesafe = () -> Double.NaN;
   private BooleanSupplier besleIzni = () -> true;
+  private BooleanSupplier devamIzni = () -> true;
 
   public UpperMechanismSubsystem() {
     // Anahtar: robot merkezi → Hub MERKEZİ (m). 10-31: eski etiket mesafesi + 0,7 ve eski 1.185
     // çarpanı içine katıldı (davranış aynı). Sahada ölçülünce bu satırlar değişecek.
-    // 10-31 gece sahada ölçüldü (8'de 7 girdi): 2,64 m → 3000. Diğerleri ölçülene kadar tahmin.
-    // 10-31 gece: kayarken potaya yaklaştıkça toplar uzun gidiyordu → yakın mesafe düşürüldü
-    rpmTablosu.put(1.7, 2280.0);
-    rpmTablosu.put(2.0, 2480.0);
-    rpmTablosu.put(2.3, 2780.0);
-    rpmTablosu.put(2.64, 2980.0); // 10-31 sahada: 3020 → 8/8 girdi ama huninin kısa kenarına; +30 ortalar
-    rpmTablosu.put(3.7, 3570.0);
+    // 11-01: 2,64 m → 2980 sahada ölçüldü (durarak 5'te 4, 8'de 8). Diğer noktalar sabit açılı atış
+    // fiziğinden (uçuş 0,94 s @2,57 m ölçümüyle açı ~67°, hava direnci dahil) bu noktaya oranla.
+    // Gece yakın mesafeyi 2280'e indirmiştik: sebep tablo değil eski hazır penceresiydi (yaklaşırken
+    // volan hedefin üstündeyken atıyordu). Pencere düzelince fizik değerine döndü.
+    rpmTablosu.put(1.4, 2500.0);
+    rpmTablosu.put(1.7, 2560.0);
+    rpmTablosu.put(2.0, 2690.0);
+    rpmTablosu.put(2.3, 2820.0);
+    rpmTablosu.put(2.64, 2980.0);
+    rpmTablosu.put(3.0, 3150.0);
+    rpmTablosu.put(3.7, 3520.0);
+    rpmTablosu.put(4.5, 3900.0);
 
     SmartDashboard.setDefaultNumber("Atis/Hedef RPM", 2500);
     SmartDashboard.setDefaultNumber("Atis/Mesafe m", 2.7);
@@ -194,9 +213,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   }
 
   /** Vision'dan mesafe ve "besleme izni" bilgisini bağlar. */
-  public void setVision(DoubleSupplier mesafe, BooleanSupplier besleIzni) {
+  public void setVision(DoubleSupplier mesafe, BooleanSupplier besleIzni,
+      BooleanSupplier devamIzni) {
     this.mesafe = mesafe;
     this.besleIzni = besleIzni;
+    this.devamIzni = devamIzni;
   }
 
   public boolean atisAktifMi() {
@@ -358,6 +379,10 @@ public class UpperMechanismSubsystem extends SubsystemBase {
       geriCekSure = GERI_CEK_ILK_S;
       geriCekZaman.restart();
       atisSuresi.restart();
+      sonDurusZaman.restart();
+      topSayisi = 0;
+      topKaydi.setLength(0);
+      sonOlculen = 0;
     }).andThen(run(this::atisDongusu)).finallyDo(this::stop);
   }
 
@@ -379,7 +404,34 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     if (SmartDashboard.getBoolean("Atis/Kalibrasyon modu", false)) {
       return SmartDashboard.getNumber("Atis/Hedef RPM", 2500);
     }
-    return Math.min(rpmTablosu.get(m) * RPM_CARPANI, MAX_HEDEF_RPM);
+    // Sahada ince ayar (kod açmadan): MAÇ sekmesindeki "ATIŞ AYARI (rpm)". Uzun → eksi, kısa → artı.
+    double ofset = edu.wpi.first.wpilibj.Preferences.getDouble("Atis/OfsetRpm", 0);
+    return Math.min(rpmTablosu.get(m) * RPM_CARPANI + MathUtil.clamp(ofset, -400, 400),
+        MAX_HEDEF_RPM);
+  }
+
+  /** Volan hız denetimi: büyük açıkta 12 V, yakında ileri besleme + P (+ yavaş I), üstteyse fren. */
+  private double hizDenetle(double hedef, double olculen, boolean integralSerbest) {
+    double hata = hedef - olculen;
+    double volt;
+    if (hata > Math.max(BANG_MIN_RPM, BANG_ORAN * hedef)) {
+      volt = 12.0; // top sonrası / ilk kalkış: en hızlı toparlan
+    } else {
+      // I yalnız hedefe yakınken ve top çıkışından sonra bir süre geçince: top düşüşlerinde birikip
+      // sonraki topları uzun göndermesin
+      if (integralSerbest && Math.abs(hata) < 0.03 * hedef) {
+        shooterI = MathUtil.clamp(shooterI + SHOOTER_KI * hata * 0.02, -SHOOTER_I_MAX_V,
+            SHOOTER_I_MAX_V);
+      }
+      volt = SHOOTER_KS + SHOOTER_KV * hedef + shooterI
+          + (hata >= 0 ? SHOOTER_KP : SHOOTER_KP_FREN) * hata;
+    }
+    if (hata < -Math.max(80, 0.04 * hedef)) {
+      volt = -4.0; // çok hızlı (hedef düştü): ters voltajla fren
+    }
+    volt = MathUtil.clamp(volt, -4.0, 12.0);
+    shooter.setVoltage(SHOOTER_DIR * volt);
+    return volt;
   }
 
   private double shooterRpm() {
@@ -390,48 +442,59 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     atisAktif = true;
     double hedef = hedefRpm();
     double olculen = shooterRpm();
-    double hata = hedef - olculen;
+    double hata = hedef - olculen; // + = yavaş
+    double volt = hizDenetle(hedef, olculen,
+        !beslemeBekliyor && sonDurusZaman.hasElapsed(0.3));
 
-    double volt;
-    if (hata > Math.max(BANG_ESIK_RPM, 0.12 * hedef)) {
-      volt = 12.0; // top sonrası / ilk kalkış: en hızlı toparlan
-    } else {
-      shooterI = MathUtil.clamp(shooterI + SHOOTER_KI * hata * 0.02, -SHOOTER_I_MAX_V,
-          SHOOTER_I_MAX_V);
-      volt = SHOOTER_KS + SHOOTER_KV * hedef + SHOOTER_KP * hata + shooterI;
+    // Hazır penceresi: altı biraz geniş, üstü dar (hızlı çıkan top uzun gider)
+    double alt = Math.max(HAZIR_ALT_MIN, HAZIR_ALT_ORAN * hedef);
+    double ust = Math.max(HAZIR_UST_MIN, HAZIR_UST_ORAN * hedef);
+    // Akü zayıf ve hedef çok yüksekse (≥4300 rpm, 12 V'a dayanır) alt pencere genişler
+    if (hedef >= 4300 && atisSuresi.hasElapsed(1.5)) {
+      alt = Math.max(alt, 0.06 * hedef);
     }
-    // 10-31: gezerken hedef rpm düşüyor ama volan fren yapamıyordu → toplar uzun. Ters voltajla fren.
-    if (hata < -Math.max(80, 0.04 * hedef)) {
-      volt = -4.0;
-    }
-    volt = MathUtil.clamp(volt, -4.0, 12.0);
-    shooter.setVoltage(SHOOTER_DIR * volt);
-
-    double pencere = Math.max(HAZIR_MIN_RPM, HAZIR_ORAN * hedef);
-    // Akü zayıfsa tam hedefe çıkamayabilir: 1,5 s sonra %6 içindeyse yine hazır say
-    if (atisSuresi.hasElapsed(1.5)) {
-      pencere = Math.max(pencere, 0.06 * hedef);
-    }
-    boolean hizTamam = hazirFiltre.calculate(Math.abs(hata) <= pencere);
+    boolean hizTamam = hazirFiltre.calculate(hata <= alt && hata >= -ust);
     boolean izin = besleIzni.getAsBoolean();
-    if (hizTamam && izin) {
-      if (!besleniyor) {
+    // Beslerken: hız bandın dışına çıktı (top çıktı / volan geride) ya da nişan/ivme bozuldu → bekle
+    boolean disarida = hata > Math.max(60, DUR_ALT_ORAN * hedef)
+        || hata < -Math.max(45, DUR_UST_ORAN * hedef);
+    boolean devam = devamIzni.getAsBoolean();
+
+    if (!besleniyor) {
+      if (hizTamam && izin) {
+        besleniyor = true;
+        beslemeBekliyor = false;
         System.out.println(String.format("KALIBRASYON rpmTablosu.put(%.2f, %.0f);",
             SmartDashboard.getNumber("Atis/Kullanilan mesafe", -1), hedef));
       }
-      besleniyor = true;
+    } else if (!beslemeBekliyor) {
+      if (disarida || !devam) {
+        beslemeBekliyor = true; // sıradaki topu tut, topu atıcıdan biraz geri çek
+        geriCekSure = GERI_CEK_ARA_S;
+        geriCekZaman.restart();
+        sonDurusZaman.restart();
+      }
+    } else if (hizTamam && izin) {
       beslemeBekliyor = false;
-    } else if (besleniyor && DUSUSTE_BEKLE && !beslemeBekliyor
-        && olculen < hedef * (1.0 - DUSUS_DURDUR_ORAN)) {
-      beslemeBekliyor = true; // top hızı düşürdü: toparlanana kadar sıradaki topu tut
-      geriCekSure = GERI_CEK_ARA_S;
-      geriCekZaman.restart();
     }
+
+    // Top kaydı: beslerken hızda ani düşüş = bir top çıktı. Düşüşten önceki hız = topun çıkış hızı.
+    if (besleniyor && sonOlculen > 0 && sonOlculen - olculen > 0.025 * hedef
+        && sonOlculen >= hedef - alt) {
+      topSayisi++;
+      if (topKaydi.length() > 400) {
+        topKaydi.setLength(0);
+      }
+      topKaydi.append(String.format("%d:%.2fm h%.0f c%.0f(%+.1f%%) ", topSayisi,
+          SmartDashboard.getNumber("Atis/Kullanilan mesafe", -1), hedef, sonOlculen,
+          100.0 * (sonOlculen - hedef) / hedef));
+      SmartDashboard.putString("Atis/Top kaydi", topKaydi.toString());
+      SmartDashboard.putNumber("Atis/Top sayisi", topSayisi);
+    }
+    sonOlculen = olculen;
+
     boolean geriCek = !geriCekZaman.hasElapsed(geriCekSure) && (!besleniyor || beslemeBekliyor);
     boolean besle = besleniyor && !beslemeBekliyor && !beslemeKapali;
-    if (beslemeBekliyor && hizTamam) {
-      beslemeBekliyor = false;
-    }
     if (geriCek && !beslemeKapali) {
       feederLeft.set(-Math.signum(FEED_SPEED) * GERI_CEK_HIZ); // ters: top atıcıdan uzaklaşır
       conveyor.set(0.0);
@@ -487,14 +550,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
 
   /** Atıcıyı önceden hızlandırır (otonomda sürerken), beslemez. */
   public Command spinUpCommand() {
-    return run(() -> {
-      double hedef = hedefRpm();
-      double hata = hedef - shooterRpm();
-      double volt = hata > BANG_ESIK_RPM ? 12.0 : SHOOTER_KS + SHOOTER_KV * hedef + SHOOTER_KP * hata;
-      shooter.setVoltage(SHOOTER_DIR * MathUtil.clamp(volt, 0.0, 12.0));
+    return runOnce(() -> shooterI = 0).andThen(run(() -> {
+      hizDenetle(hedefRpm(), shooterRpm(), true);
       feederLeft.set(0);
       conveyor.set(0);
-    });
+    }));
   }
 
   /** Kol hariç her şeyi durdurur (kol periodic ile yönetilir). */

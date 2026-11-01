@@ -24,6 +24,7 @@ public class VisionSubsystem extends SubsystemBase {
   private static final int PIPELINE = 0;
   private static final double TX_OFFSET_DEG = 0.0; // atış hep sağa/sola kaçıyorsa: + sağa kaydırır
   private static final double HIZA_TOLERANSI_DEG = 1.5;
+  private static final double DEVAM_TOLERANSI_DEG = 3.0; // atış başladıktan sonra
   private static final double VERI_ZAMAN_ASIMI_S = 0.5;
   /** Eski yöntemde (saha konumu yokken) etiket mesafesine eklenen yaklaşık yüz→merkez payı. */
   private static final double YUZ_MERKEZ_PAYI_M = 0.60;
@@ -186,7 +187,14 @@ public class VisionSubsystem extends SubsystemBase {
             edu.wpi.first.math.geometry.Rotation2d.fromDegrees(bp[5])),
             edu.wpi.first.wpilibj.Timer.getFPGATimestamp() - bp[6] / 1000.0, bp[9], (int) bp[7]);
       }
-      if (konumVar) {
+      // Tek etiketle MegaTag1 konumu zıplayabilir (yön belirsizliği): konum kestiricisi (teker + gyro +
+      // kamera) hazırsa mesafe ve nişan ondan alınır. İki+ etikette Limelight konumu doğrudan kullanılır.
+      boolean tekEtiket = konumVar && bp[7] < 2 && poz != null && pozGecerli.getAsBoolean();
+      if (tekEtiket) {
+        tx = pozAciHataDeg();
+        hamMesafe = pozMesafeM();
+        yontem = "KONUM (1 etiket)";
+      } else if (konumVar) {
         double[] sh = sanalHub(bp[0], bp[1]);
         double dx = sh[0] - bp[0];
         double dy = sh[1] - bp[1];
@@ -340,6 +348,23 @@ public class VisionSubsystem extends SubsystemBase {
     }
     if (pozHedefVarMi()) {
       return Math.abs(pozAciHataDeg()) < 2.0;
+    }
+    return true;
+  }
+
+  /**
+   * Atış sürerken besleme devam etsin mi: ivme sakin ve nişan biraz daha geniş toleransta. Eskiden
+   * yalnız ilk top kontrol ediliyordu; sürücü atarken yön değiştirince toplar savruluyordu.
+   */
+  public boolean atisaDevamMi() {
+    if (!sabitHareket) {
+      return false;
+    }
+    if (hedefVar) {
+      return Math.abs(tx) < DEVAM_TOLERANSI_DEG;
+    }
+    if (pozHedefVarMi()) {
+      return Math.abs(pozAciHataDeg()) < DEVAM_TOLERANSI_DEG + 0.5;
     }
     return true;
   }

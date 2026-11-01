@@ -49,7 +49,7 @@ public class RobotContainer {
 
   public RobotContainer() {
     // Etiket görünüyorsa hizalı olana kadar bekle, görünmüyorsa beklemeden besle.
-    upper.setVision(vision::getMesafeM, vision::atisIcinHizaliMi);
+    upper.setVision(vision::getMesafeM, vision::atisIcinHizaliMi, vision::atisaDevamMi);
     vision.setPozKaynagi(swerve::getPose, swerve::sahaKonumuVarMi);
     vision.setSahaHizi(swerve::getSahaHizi);
     vision.setKonumAlici(swerve::kameraKonumu);
@@ -137,11 +137,28 @@ public class RobotContainer {
         .withPosition(4, 2).withSize(2, 1);
     tab.addBoolean("Limelight bağlı", () -> SmartDashboard.getBoolean("Vision/Bagli", false))
         .withPosition(6, 2).withSize(2, 1);
+    // Sahada kod açmadan atış ayarı: toplar UZUN gidiyorsa -25 / -50 yaz, KISA ise +25 / +50.
+    // Değer robotta saklanır (kapatıp açınca kalır).
+    Preferences.initDouble("Atis/OfsetRpm", 0);
+    ofsetGiris = tab.add("ATIŞ AYARI (rpm)", Preferences.getDouble("Atis/OfsetRpm", 0))
+        .withWidget(edu.wpi.first.wpilibj.shuffleboard.BuiltInWidgets.kTextView)
+        .withPosition(0, 3).withSize(2, 1).getEntry();
+    tab.addString("Son atış", () -> SmartDashboard.getString("Atis/Top kaydi", ""))
+        .withPosition(2, 3).withSize(7, 1);
     edu.wpi.first.wpilibj.shuffleboard.Shuffleboard.selectTab("MAÇ");
   }
 
+  private edu.wpi.first.networktables.GenericEntry ofsetGiris;
+
   /** Robot.java robotPeriodic'ten çağrılır. */
   public void uzakKontrol() {
+    // MAÇ ekranındaki atış ayarını robota kaydet
+    if (ofsetGiris != null) {
+      double o = ofsetGiris.getDouble(0);
+      if (Double.isFinite(o) && o != Preferences.getDouble("Atis/OfsetRpm", 0)) {
+        Preferences.setDouble("Atis/OfsetRpm", MathUtil.clamp(o, -400, 400));
+      }
+    }
     // Kol titreşimi: atış hazır ve top gidiyor → hafif titreşim (sürücü ekrana bakmadan bilir)
     driver.getHID().setRumble(RumbleType.kBothRumble,
         DriverStation.isTeleopEnabled() && upper.atisHazirMi() ? 0.4 : 0.0);
@@ -372,4 +389,4 @@ public class RobotContainer {
   public void resyncModules() {
     swerve.resyncModules();
   }
-}
+}
