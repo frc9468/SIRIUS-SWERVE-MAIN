@@ -113,7 +113,9 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   // Top kaydı (sahada ne olduğunu görmek için): her topun çıkış hızı / hedefi / mesafesi
   private int topSayisi = 0;
   private final StringBuilder topKaydi = new StringBuilder();
-  private double sonOlculen = 0;
+  private double sonOlculen = 0; // son 3 döngünün en yükseği (top düşüşü 2 örneğe yayılabiliyor)
+  private final double[] olcGecmis = new double[3];
+  private int olcSira = 0;
   private boolean besleniyor = false;
   private boolean atisAktif = false;
   private double shooterI = 0;
@@ -395,6 +397,7 @@ public class UpperMechanismSubsystem extends SubsystemBase {
       topSayisi = 0;
       topKaydi.setLength(0);
       sonOlculen = 0;
+      java.util.Arrays.fill(olcGecmis, 0);
     }).andThen(run(this::atisDongusu)).finallyDo(this::stop);
   }
 
@@ -493,7 +496,9 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     }
 
     // Top kaydı: beslerken hızda ani düşüş = bir top çıktı. Düşüşten önceki hız = topun çıkış hızı.
-    if (besleniyor && sonOlculen > 0 && sonOlculen - olculen > 0.025 * hedef
+    // Eşik: ölçüm 44,6 rpm'lik basamaklarla titriyor (Q15'te 2-3 basamak = sahte top). Gerçek top
+    // düşüşü ~%7, o yüzden en az %4 ve 3 basamak.
+    if (besleniyor && sonOlculen > 0 && sonOlculen - olculen > Math.max(0.04 * hedef, 134)
         && sonOlculen >= hedef - alt) {
       topSayisi++;
       if (topKaydi.length() > 400) {
@@ -507,8 +512,10 @@ public class UpperMechanismSubsystem extends SubsystemBase {
           topSayisi, SmartDashboard.getNumber("Atis/Kullanilan mesafe", -1), hedef, sonOlculen,
           100.0 * (sonOlculen - hedef) / hedef));
       SmartDashboard.putNumber("Atis/Top sayisi", topSayisi);
+      java.util.Arrays.fill(olcGecmis, olculen);
     }
-    sonOlculen = olculen;
+    olcGecmis[olcSira++ % 3] = olculen;
+    sonOlculen = Math.max(olcGecmis[0], Math.max(olcGecmis[1], olcGecmis[2]));
 
     boolean geriCek = !geriCekZaman.hasElapsed(geriCekSure) && (!besleniyor || beslemeBekliyor);
     boolean besle = besleniyor && !beslemeBekliyor && !beslemeKapali;

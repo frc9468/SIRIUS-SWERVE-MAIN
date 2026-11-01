@@ -200,11 +200,11 @@ public class VisionSubsystem extends SubsystemBase {
         double dy = sh[1] - bp[1];
         double hubYonDeg = Math.toDegrees(Math.atan2(dy, dx));
         // tx > 0 = hedef sağda (Limelight işaretiyle aynı)
-        tx = normalize(bp[5] - hubYonDeg) - TX_OFFSET_DEG;
+        tx = normalize(bp[5] - hubYonDeg) - TX_OFFSET_DEG + nisanAyariDeg();
         hamMesafe = Math.hypot(dx, dy);
         yontem = "MERKEZ (" + (int) bp[7] + " etiket)";
       } else {
-        tx = tablo.getEntry("tx").getDouble(0) - TX_OFFSET_DEG;
+        tx = tablo.getEntry("tx").getDouble(0) - TX_OFFSET_DEG + nisanAyariDeg();
         double[] pose = tablo.getEntry("targetpose_cameraspace").getDoubleArray(new double[0]);
         if (pose.length >= 3) {
           double d = Math.sqrt(pose[0] * pose[0] + pose[1] * pose[1] + pose[2] * pose[2]);
@@ -295,8 +295,22 @@ public class VisionSubsystem extends SubsystemBase {
     return !hedefVar && poz != null && pozGecerli.getAsBoolean();
   }
 
-  /** Konuma göre Hub merkezi açı hatası (tx gibi: + = hedef sağda). */
+  /**
+   * Sahada nişan ayarı (MAÇ ekranı "NİŞAN AYARI"): + yazılırsa toplar SAĞA kayar, - ise SOLA.
+   * Tüm nişan yöntemlerine (etiket, konum) aynı şekilde eklenir.
+   */
+  public static double nisanAyariDeg() {
+    frc.sirius.Ayar.ilkDouble("Atis/NisanSagDeg", 0);
+    return edu.wpi.first.math.MathUtil.clamp(
+        edu.wpi.first.wpilibj.Preferences.getDouble("Atis/NisanSagDeg", 0), -8, 8);
+  }
+
+  /** Konuma göre Hub merkezi açı hatası (tx gibi: + = hedef sağda), nişan ayarı dahil. */
   public double pozAciHataDeg() {
+    return pozAciHamDeg() + nisanAyariDeg();
+  }
+
+  private double pozAciHamDeg() {
     var p = poz.get();
     double[] sh = sanalHub(p.getX(), p.getY());
     double yon = Math.toDegrees(Math.atan2(sh[1] - p.getY(), sh[0] - p.getX()));

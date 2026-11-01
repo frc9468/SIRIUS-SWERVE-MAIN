@@ -145,10 +145,16 @@ public class RobotContainer {
         .withPosition(0, 3).withSize(2, 1).getEntry();
     tab.addString("Son atış", () -> SmartDashboard.getString("Atis/Top kaydi", ""))
         .withPosition(2, 3).withSize(7, 1);
+    // Nişan: toplar SOLA gidiyorsa +1 / +2 yaz (sağa kaydırır), SAĞA gidiyorsa -1 / -2 (derece).
+    Ayar.ilkDouble("Atis/NisanSagDeg", 0);
+    nisanGiris = tab.add("NİŞAN AYARI (° +sağa)", Preferences.getDouble("Atis/NisanSagDeg", 0))
+        .withWidget(edu.wpi.first.wpilibj.shuffleboard.BuiltInWidgets.kTextView)
+        .withPosition(0, 4).withSize(2, 1).getEntry();
     edu.wpi.first.wpilibj.shuffleboard.Shuffleboard.selectTab("MAÇ");
   }
 
   private edu.wpi.first.networktables.GenericEntry ofsetGiris;
+  private edu.wpi.first.networktables.GenericEntry nisanGiris;
 
   /** Robot.java robotPeriodic'ten çağrılır. */
   public void uzakKontrol() {
@@ -157,6 +163,13 @@ public class RobotContainer {
       double o = ofsetGiris.getDouble(0);
       if (Double.isFinite(o) && o != Preferences.getDouble("Atis/OfsetRpm", 0)) {
         Preferences.setDouble("Atis/OfsetRpm", MathUtil.clamp(o, -400, 400));
+      }
+    }
+    if (nisanGiris != null) {
+      double n = nisanGiris.getDouble(0);
+      if (Double.isFinite(n) && n != Preferences.getDouble("Atis/NisanSagDeg", 0)) {
+        Preferences.setDouble("Atis/NisanSagDeg", MathUtil.clamp(n, -8, 8));
+        frc.sirius.KaraKutu.olay("NISAN AYARI " + n);
       }
     }
     // Kol titreşimi: atış hazır ve top gidiyor → hafif titreşim (sürücü ekrana bakmadan bilir)
