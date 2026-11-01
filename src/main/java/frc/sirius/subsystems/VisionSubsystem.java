@@ -190,6 +190,12 @@ public class VisionSubsystem extends SubsystemBase {
       // Tek etiketle MegaTag1 konumu zıplayabilir (yön belirsizliği): konum kestiricisi (teker + gyro +
       // kamera) hazırsa mesafe ve nişan ondan alınır. İki+ etikette Limelight konumu doğrudan kullanılır.
       boolean tekEtiket = konumVar && bp[7] < 2 && poz != null && pozGecerli.getAsBoolean();
+      double ortaTx = Double.NaN;
+      if (konumVar) {
+        double rx = tekEtiket ? poz.get().getX() : bp[0];
+        double ry = tekEtiket ? poz.get().getY() : bp[1];
+        ortaTx = ortaEtiketTx(tid, rx, ry);
+      }
       if (tekEtiket) {
         tx = pozAciHataDeg();
         hamMesafe = pozMesafeM();
@@ -203,6 +209,14 @@ public class VisionSubsystem extends SubsystemBase {
         tx = normalize(bp[5] - hubYonDeg) - TX_OFFSET_DEG + nisanAyariDeg();
         hamMesafe = Math.hypot(dx, dy);
         yontem = "MERKEZ (" + (int) bp[7] + " etiket)";
+      }
+      if (konumVar && !Double.isNaN(ortaTx)) {
+        double konumTx = tx;
+        tx = ortaTx - TX_OFFSET_DEG + nisanAyariDeg();
+        SmartDashboard.putNumber("Vision/Yon duzeltme", tx - konumTx);
+        yontem = yontem + " + orta etiket " + tid;
+      } else if (konumVar) {
+        // (konum yöntemi geçerli)
       } else {
         tx = tablo.getEntry("tx").getDouble(0) - TX_OFFSET_DEG + nisanAyariDeg();
         double[] pose = tablo.getEntry("targetpose_cameraspace").getDoubleArray(new double[0]);
@@ -282,6 +296,36 @@ public class VisionSubsystem extends SubsystemBase {
   }
 
   /** Sanal Hub: gerçek merkezden robot hızı × uçuş süresi kadar geride (wpiblue). */
+  // Her pota yüzünün ORTA etiketi (wpiblue x, y): resmi 2026 haritası. Hub merkezi bunların tam
+  // arkasında. id, x, y
+  private static final double[][] ORTA_ETIKETLER = {
+      {26, 4.022, 4.035}, {20, 5.229, 4.035}, {21, 4.626, 4.638}, {18, 4.626, 3.431},
+      {10, 12.519, 4.035}, {4, 11.312, 4.035}, {2, 11.915, 4.638}, {5, 11.915, 3.431}};
+
+  /**
+   * 11-01 Q18-Q20 (mavi): Limelight konumunun YÖNÜ ~4° kayıktı (robot potanın sağına bakıyordu),
+   * ama kameranın etiketi gördüğü açı (tx) doğruydu. Orta etiket görünüyorsa nişan doğrudan o
+   * açıdan alınır; konum yalnız etiket ile hub merkezi arasındaki küçük geometrik farkı (yön
+   * hatasından bağımsız) hesaplamak için kullanılır. Orta etiket yoksa NaN.
+   */
+  private double ortaEtiketTx(int id, double rx, double ry) {
+    for (double[] e : ORTA_ETIKETLER) {
+      if ((int) e[0] != id) {
+        continue;
+      }
+      boolean kirmiziEtiket = e[1] > 8.27;
+      if (kirmiziEtiket != kirmiziHub) {
+        return Double.NaN;
+      }
+      double[] sh = sanalHub(rx, ry);
+      double etiketYon = Math.toDegrees(Math.atan2(e[2] - ry, e[1] - rx));
+      double hubYon = Math.toDegrees(Math.atan2(sh[1] - ry, sh[0] - rx));
+      // tx: + = sağda. Hub etiketten daha solda (CCW) ise tx küçülür.
+      return tablo.getEntry("tx").getDouble(0) - normalize(hubYon - etiketYon);
+    }
+    return Double.NaN;
+  }
+
   private double[] sanalHub(double rx, double ry) {
     double hx = kirmiziHub ? KIRMIZI_HUB_X : MAVI_HUB_X;
     double hy = HUB_Y;

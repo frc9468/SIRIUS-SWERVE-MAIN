@@ -384,6 +384,22 @@ public class UpperMechanismSubsystem extends SubsystemBase {
    * RT / otonom: Limelight mesafesine göre RPM tablosundan atış. Shooter hıza çıkar, hız tamam
    * VE izin varsa besleme + konveyör topu iter. Basılı tutulduğu sürece beslemeye devam eder.
    */
+  /** Manuel atışta kullanılan sabit mesafe (NaN = kapalı, kamera mesafesi kullanılır). */
+  private double manuelMesafe = Double.NaN;
+
+  /**
+   * B: MANUEL atış. Kamera yok: robotu potaya elle çevir, sabit mesafenin (varsayılan 2,64 m =
+   * otonom/antrenman noktası) hızına çıkar, hız tamam olunca besler. Hız denetimi RT ile aynı.
+   * Mesafe Preferences "Atis/ManuelMesafeM", ATIŞ AYARI (rpm) kutusu burada da geçerli.
+   */
+  public Command manuelAtisCommand() {
+    return edu.wpi.first.wpilibj2.command.Commands.runOnce(() -> {
+      frc.sirius.Ayar.ilkDouble("Atis/ManuelMesafeM", 2.64);
+      manuelMesafe = edu.wpi.first.wpilibj.Preferences.getDouble("Atis/ManuelMesafeM", 2.64);
+      frc.sirius.KaraKutu.olay("MANUEL ATIS " + manuelMesafe + " m");
+    }).andThen(shootWhenReadyCommand()).finallyDo(() -> manuelMesafe = Double.NaN);
+  }
+
   public Command shootWhenReadyCommand() {
     return runOnce(() -> {
       besleniyor = false;
@@ -403,9 +419,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
 
   private double hedefRpm() {
     // Mesafe: vision'dan; etiket kaybolursa son görülen kısa süre tutulur
-    double m = mesafe.getAsDouble();
+    double m = Double.isNaN(manuelMesafe) ? mesafe.getAsDouble() : manuelMesafe;
     double simdi = Timer.getFPGATimestamp();
-    if (!Double.isNaN(m)) {
+    if (!Double.isNaN(manuelMesafe)) {
+      // manuel: sabit mesafe, hafızaya yazma
+    } else if (!Double.isNaN(m)) {
       sonMesafe = m;
       sonMesafeZamani = simdi;
     } else if (simdi - sonMesafeZamani < MESAFE_HAFIZA_S) {
@@ -469,11 +487,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
       alt = Math.max(alt, 0.06 * hedef);
     }
     boolean hizTamam = hazirFiltre.calculate(hata <= alt && hata >= -ust);
-    boolean izin = besleIzni.getAsBoolean();
+    boolean izin = !Double.isNaN(manuelMesafe) || besleIzni.getAsBoolean();
     // Beslerken: hız bandın dışına çıktı (top çıktı / volan geride) ya da nişan/ivme bozuldu → bekle
     boolean disarida = hata > Math.max(60, DUR_ALT_ORAN * hedef)
         || hata < -Math.max(45, DUR_UST_ORAN * hedef);
-    boolean devam = devamIzni.getAsBoolean();
+    boolean devam = !Double.isNaN(manuelMesafe) || devamIzni.getAsBoolean();
 
     if (!besleniyor) {
       if (hizTamam && izin) {
