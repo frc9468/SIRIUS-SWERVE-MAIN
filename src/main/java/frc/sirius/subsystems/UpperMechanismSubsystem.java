@@ -181,8 +181,10 @@ public class UpperMechanismSubsystem extends SubsystemBase {
 
     SparkMaxConfig shooterCfg = new SparkMaxConfig();
     shooterCfg.idleMode(IdleMode.kCoast).smartCurrentLimit(40);
-    // Hız ölçüm gecikmesi ~100 ms → ~20 ms (aşım ve "hazır" yanlış alarmı azalır)
-    shooterCfg.encoder.uvwMeasurementPeriod(16).uvwAverageDepth(2);
+    // Hall hız ölçümü: varsayılan 32 ms × 8 ortalama (~100 ms gecikme) çok yavaş. 11-01: 16 ms × 2
+    // maçta ±150 rpm titriyordu (REV: periyot 8-64 ms, derinlik 1/2/4/8). 32 ms × 2: titreşim yarı,
+    // gecikme ~+24 ms; gerçek titreşimli simde 8 top 3,8 → 2,6 s, sapma da azaldı.
+    shooterCfg.encoder.uvwMeasurementPeriod(32).uvwAverageDepth(2);
 
     SparkMaxConfig shooter2Cfg = new SparkMaxConfig();
     shooter2Cfg.idleMode(IdleMode.kCoast).smartCurrentLimit(40).follow(shooter, true);
