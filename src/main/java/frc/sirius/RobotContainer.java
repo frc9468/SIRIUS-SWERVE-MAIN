@@ -313,7 +313,7 @@ public class RobotContainer {
   }
 
   private static double pref(String ad, double varsayilan) {
-    Preferences.initDouble(ad, varsayilan);
+    Ayar.ilkDouble(ad, varsayilan);
     return Preferences.getDouble(ad, varsayilan);
   }
 

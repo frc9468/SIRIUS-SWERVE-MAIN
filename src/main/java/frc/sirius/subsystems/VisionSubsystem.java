@@ -275,8 +275,8 @@ public class VisionSubsystem extends SubsystemBase {
 
   /** Uçuş süresi tahmini (s), mesafeye göre. Preferences Atis/UcusSabit + Atis/UcusEgim × m. */
   private static double ucusSuresi(double m) {
-    edu.wpi.first.wpilibj.Preferences.initDouble("Atis/UcusSabitS", 0.35);
-    edu.wpi.first.wpilibj.Preferences.initDouble("Atis/UcusEgimSm", 0.40);
+    frc.sirius.Ayar.ilkDouble("Atis/UcusSabitS", 0.35);
+    frc.sirius.Ayar.ilkDouble("Atis/UcusEgimSm", 0.40);
     return edu.wpi.first.wpilibj.Preferences.getDouble("Atis/UcusSabitS", 0.35)
         + edu.wpi.first.wpilibj.Preferences.getDouble("Atis/UcusEgimSm", 0.40) * m;
   }

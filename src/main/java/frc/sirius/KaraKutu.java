@@ -26,7 +26,16 @@ public final class KaraKutu {
   public static void baslat() {
     try {
       DataLogManager.start();
-      DataLogManager.logNetworkTables(true);
+      // Tüm NT yerine seçili tablolar: Limelight'ın 6 ayrı konum dizisi ve Shuffleboard iç kayıtları
+      // dosyayı dakikada MB'larca şişiriyordu.
+      DataLogManager.logNetworkTables(false);
+      edu.wpi.first.networktables.NetworkTableInstance nt =
+          edu.wpi.first.networktables.NetworkTableInstance.getDefault();
+      for (String onek : new String[] {"/SmartDashboard/", "/Preferences/", "/FMSInfo/", "/Uzak/",
+          "/limelight/botpose_wpiblue", "/limelight/tv", "/limelight/tx", "/limelight/tid",
+          "/limelight/tl", "/limelight/cl"}) {
+        nt.startEntryDataLog(DataLogManager.getLog(), onek, "NT:" + onek);
+      }
       DriverStation.startDataLog(DataLogManager.getLog(), true);
       olaylar = new StringLogEntry(DataLogManager.getLog(), "/KaraKutu/Olay");
       CommandScheduler cs = CommandScheduler.getInstance();

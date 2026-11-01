@@ -29,7 +29,7 @@ public final class Ayar {
 
   /** Saha yönlü sürüş (true) ya da robot yönlü (false, sahip 10-25 varsayılanı: ileri = robotun önü). */
   public static boolean sahaYonlu() {
-    Preferences.initBoolean("Surus/SahaYonlu", false);
+    ilkBoolean("Surus/SahaYonlu", false);
     return Preferences.getBoolean("Surus/SahaYonlu", false);
   }
 
@@ -49,7 +49,7 @@ public final class Ayar {
 
   /** Yön tutma (sağ çubuk bırakılınca robot yönünü korur). */
   public static boolean yonTut() {
-    Preferences.initBoolean("Surus/YonTut", true);
+    ilkBoolean("Surus/YonTut", true);
     return Preferences.getBoolean("Surus/YonTut", true);
   }
 
@@ -84,8 +84,24 @@ public final class Ayar {
     }
   }
 
+  // init* her çağrıda NT'ye "kalıcı" özelliğini yeniden yazıyor; kara kutuda dakikada MB'larca
+  // boş kayıt üretiyordu (11-01). Her anahtar yalnız ilk okumada init edilir.
+  private static final java.util.Set<String> hazir = new java.util.HashSet<>();
+
+  public static void ilkDouble(String ad, double varsayilan) {
+    if (hazir.add(ad)) {
+      Preferences.initDouble(ad, varsayilan);
+    }
+  }
+
+  public static void ilkBoolean(String ad, boolean varsayilan) {
+    if (hazir.add(ad)) {
+      Preferences.initBoolean(ad, varsayilan);
+    }
+  }
+
   private static double al(String ad, double varsayilan) {
-    Preferences.initDouble(ad, varsayilan);
+    ilkDouble(ad, varsayilan);
     return Preferences.getDouble(ad, varsayilan);
   }
 }
