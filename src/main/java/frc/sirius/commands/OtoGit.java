@@ -55,9 +55,14 @@ public class OtoGit extends Command {
     addRequirements(swerve);
   }
 
+  /** Göreli harekette kamerasız konum (zıplamaz), sahaya gitmede kameralı konum. */
+  private Pose2d poz() {
+    return mutlak ? swerve.getPose() : swerve.getTekerPose();
+  }
+
   @Override
   public void initialize() {
-    Pose2d bas = swerve.getPose();
+    Pose2d bas = poz();
     hedef = mutlak
         ? new Pose2d(ileri.getAsDouble(), yan.getAsDouble(), Rotation2d.fromDegrees(aciDeg.getAsDouble()))
         : bas.transformBy(new Transform2d(
@@ -69,12 +74,12 @@ public class OtoGit extends Command {
   }
 
   private Translation2d farkXY() {
-    return hedef.getTranslation().minus(swerve.getPose().getTranslation());
+    return hedef.getTranslation().minus(poz().getTranslation());
   }
 
   private double farkRot() {
     return MathUtil.angleModulus(
-        hedef.getRotation().getRadians() - swerve.getPose().getRotation().getRadians());
+        hedef.getRotation().getRadians() - poz().getRotation().getRadians());
   }
 
   @Override
@@ -110,7 +115,15 @@ public class OtoGit extends Command {
     omega = MathUtil.clamp(omega, -frenOmega - 0.05, frenOmega + 0.05);
     omega = omegaSinir.calculate(omega);
     // Konum kestiricisinin çerçevesinde (kamera düzeltmesi dahil)
-    swerve.sahaHiziylaSur(vx, vy, omega);
+    if (mutlak) {
+      swerve.sahaHiziylaSur(vx, vy, omega);
+    } else {
+      // Teker çerçevesinden robot çerçevesine (kameralı konumun yönü burada kullanılmaz)
+      edu.wpi.first.math.kinematics.ChassisSpeeds r =
+          edu.wpi.first.math.kinematics.ChassisSpeeds.fromFieldRelativeSpeeds(vx, vy, omega,
+              poz().getRotation());
+      swerve.drive(r.vxMetersPerSecond, r.vyMetersPerSecond, r.omegaRadiansPerSecond, false);
+    }
     SmartDashboard.putNumber("Oto/Kalan m", mesafe);
     SmartDashboard.putNumber("Oto/Kalan derece", Math.toDegrees(farkRot()));
   }
@@ -123,6 +136,8 @@ public class OtoGit extends Command {
   @Override
   public void end(boolean interrupted) {
     swerve.stop();
-    System.out.println("OTO git bitti " + (interrupted ? "(süre)" : "") + " poz=" + swerve.getPose());
+    System.out.println("OTO git bitti " + (interrupted ? "(süre)" : "") + " teker=" + poz()
+        + " saha=" + swerve.getPose());
+    frc.sirius.KaraKutu.olay("OTO git bitti" + (interrupted ? " (sure)" : "") + " teker=" + poz());
   }
 }

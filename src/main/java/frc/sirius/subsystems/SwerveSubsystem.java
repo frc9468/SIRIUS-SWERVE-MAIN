@@ -33,6 +33,10 @@ public class SwerveSubsystem extends SubsystemBase {
   private final Pigeon2 gyro = new Pigeon2(Gyro.PIGEON_CAN_ID, new CANBus(Gyro.CAN_BUS));
   // 10-31: teker+gyro odometrisi + Limelight saha konumu (etiket görünce düzeltir)
   private final SwerveDrivePoseEstimator odometry;
+  // Yalnız teker + gyro (kamera YOK). Otonomdaki "şu kadar geri git" gibi göreli hareketler bunu
+  // kullanır: kamera konumu sonradan zıplasa da hareket bozulmaz (11-01 Q15: otonom başında kamera
+  // etiket görmüyordu, ilk görüşte konum 13 m zıpladı, robot potaya doğru sürdü).
+  private final edu.wpi.first.math.kinematics.SwerveDriveOdometry tekerOdometri;
   private boolean sahaKonumuVar = false;
   private final Field2d saha = new Field2d();
   private double sonYazilanGyro = 0;
@@ -49,6 +53,8 @@ public class SwerveSubsystem extends SubsystemBase {
     odometry = new SwerveDrivePoseEstimator(Chassis.KINEMATICS, getYaw(), getPositions(),
         new Pose2d(), VecBuilder.fill(0.05, 0.05, Math.toRadians(1)),
         VecBuilder.fill(0.3, 0.3, Math.toRadians(30)));
+    tekerOdometri = new edu.wpi.first.math.kinematics.SwerveDriveOdometry(Chassis.KINEMATICS,
+        getYaw(), getPositions(), new Pose2d());
     SmartDashboard.putData("Saha", saha);
   }
 
@@ -65,7 +71,9 @@ public class SwerveSubsystem extends SubsystemBase {
   public void zeroGyro() {
   gyroSifirSayac++;
   Pose2d once = getPose();
+  Pose2d tekerOnce = getTekerPose();
   gyro.setYaw(0);
+  tekerOdometri.resetPosition(getYaw(), getPositions(), tekerOnce);
   if (sahaKonumuVar) {
     // Sahadaki konum/yön korunur: yalnız sürücünün "ileri"si değişir (kamera nişanı bozulmaz)
     odometry.resetPosition(getYaw(), getPositions(), once);
@@ -171,6 +179,11 @@ public class SwerveSubsystem extends SubsystemBase {
 
   public Pose2d getPose() {
     return odometry.getEstimatedPosition();
+  }
+
+  /** Kamerasız konum (teker + gyro). Göreli otonom hareketleri için. */
+  public Pose2d getTekerPose() {
+    return tekerOdometri.getPoseMeters();
   }
 
   /** Limelight saha konumu (wpiblue). İlk görüşte konum doğrudan oraya atlar. */
@@ -285,6 +298,7 @@ public class SwerveSubsystem extends SubsystemBase {
   @Override
   public void periodic() {
     odometry.update(getYaw(), getPositions());
+    tekerOdometri.update(getYaw(), getPositions());
     frc.sirius.KaraKutu.sayi("Konum/X", getPose().getX());
     frc.sirius.KaraKutu.sayi("Konum/Y", getPose().getY());
     frc.sirius.KaraKutu.sayi("Konum/Derece", getPose().getRotation().getDegrees());

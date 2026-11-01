@@ -291,9 +291,9 @@ public class RobotContainer {
   private Command geriVeAt() {
     Pose2d[] baslangic = {null};
     Command geri = Commands.run(() -> swerve.drive(-OTONOM_GERI_HIZ_MPS, 0, 0, false), swerve)
-        .beforeStarting(() -> baslangic[0] = swerve.getPose())
+        .beforeStarting(() -> baslangic[0] = swerve.getTekerPose())
         .until(() -> baslangic[0] != null
-            && swerve.getPose().getTranslation().getDistance(baslangic[0].getTranslation())
+            && swerve.getTekerPose().getTranslation().getDistance(baslangic[0].getTranslation())
                 >= OTONOM_GERI_MESAFE_M)
         .withTimeout(OTONOM_GERI_ZAMAN_ASIMI_S)
         .finallyDo(swerve::stop);
