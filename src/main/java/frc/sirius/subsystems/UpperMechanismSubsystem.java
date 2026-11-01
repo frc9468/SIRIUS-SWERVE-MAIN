@@ -115,6 +115,8 @@ public class UpperMechanismSubsystem extends SubsystemBase {
   private final StringBuilder topKaydi = new StringBuilder();
   private double sonOlculen = 0; // son 3 döngünün en yükseği (top düşüşü 2 örneğe yayılabiliyor)
   private final double[] olcGecmis = new double[3];
+  private final double[] hazirGecmis = new double[4];
+  private int hazirSira = 0;
   private int olcSira = 0;
   private boolean besleniyor = false;
   private boolean atisAktif = false;
@@ -476,6 +478,13 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     double hedef = hedefRpm();
     double olculen = shooterRpm();
     double hata = hedef - olculen; // + = yavaş
+    // 11-01 maç kaydı: tek ölçüm ±150 rpm titriyor (hall sensörü, 16 ms pencere), hazır penceresinde
+    // ancak %35 kalıyordu → besleme sürekli duruyordu (otonomda 16 s'de 1 s besleme). Hazır/bant
+    // kararı son 4 ölçümün ortalamasıyla (≈60 ms): titreşim yarıya iner.
+    hazirGecmis[hazirSira++ % 4] = olculen;
+    double olcOrt = hazirSira < 4 ? olculen
+        : (hazirGecmis[0] + hazirGecmis[1] + hazirGecmis[2] + hazirGecmis[3]) / 4.0;
+    double hataOrt = hedef - olcOrt;
     double volt = hizDenetle(hedef, olculen,
         !beslemeBekliyor && sonDurusZaman.hasElapsed(0.3));
 
@@ -486,11 +495,11 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     if (hedef >= 4300 && atisSuresi.hasElapsed(1.5)) {
       alt = Math.max(alt, 0.06 * hedef);
     }
-    boolean hizTamam = hazirFiltre.calculate(hata <= alt && hata >= -ust);
+    boolean hizTamam = hazirFiltre.calculate(hataOrt <= alt && hataOrt >= -ust);
     boolean izin = !Double.isNaN(manuelMesafe) || besleIzni.getAsBoolean();
     // Beslerken: hız bandın dışına çıktı (top çıktı / volan geride) ya da nişan/ivme bozuldu → bekle
-    boolean disarida = hata > Math.max(60, DUR_ALT_ORAN * hedef)
-        || hata < -Math.max(45, DUR_UST_ORAN * hedef);
+    boolean disarida = hataOrt > Math.max(60, DUR_ALT_ORAN * hedef)
+        || hataOrt < -Math.max(45, DUR_UST_ORAN * hedef);
     boolean devam = !Double.isNaN(manuelMesafe) || devamIzni.getAsBoolean();
 
     if (!besleniyor) {
