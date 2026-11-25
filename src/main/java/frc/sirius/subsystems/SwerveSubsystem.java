@@ -2,6 +2,7 @@ package frc.sirius.subsystems;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.hardware.Pigeon2;
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -49,6 +50,7 @@ public class SwerveSubsystem extends SubsystemBase {
   }
 
   public SwerveSubsystem() {
+    sapmaYukle(); // [SAPMA 11-25]
     gyro.setYaw(0);
     odometry = new SwerveDrivePoseEstimator(Chassis.KINEMATICS, getYaw(), getPositions(),
         new Pose2d(), VecBuilder.fill(0.05, 0.05, Math.toRadians(1)),
@@ -87,6 +89,63 @@ public class SwerveSubsystem extends SubsystemBase {
    * @param xMps ileri (+) m/s, @param yMps sola (+) m/s, @param omegaRadPs sola
    *             dönüş (+)
    */
+  // ---------------- [SAPMA 11-25] Canlı sapma öğrenme ----------------
+  // Ölçüm 11-25: düz giderken robot 0,6-1 m'de 1-2,5° kendiliğinden dönüyordu (teker/zemin). Yön tutucular
+  // (sürücü YonTut, uzak hiz, OtoGit) bunu hata oluştuktan sonra düzeltiyordu. Burada robot göreli gidiş yönüne
+  // göre 8 dilimde "bu yöne 1 m/s giderken gereken dönüş düzeltmesi" (rad/s per m/s) öğrenilir ve her sürüş
+  // komutuna baştan eklenir; tutucuların düzeltmesi sıfıra iner. Öğrenme: tutucular düzeltmelerini bildirir.
+  // Kapatma: Preferences Surus/SapmaOgren=false. Kayıt: disabled'a geçince Preferences Sapma/K0..K7.
+  private static final int SAPMA_DILIM = 8;
+  private final double[] sapmaK = new double[SAPMA_DILIM];
+  private double sonVx = 0, sonVy = 0, sonFF = 0;
+  private boolean sapmaKirli = false;
+
+  private void sapmaYukle() {
+    edu.wpi.first.wpilibj.Preferences.initBoolean("Surus/SapmaOgren", true);
+    edu.wpi.first.wpilibj.Preferences.initDouble("Surus/SapmaOgrenHiz", 0.02);
+    for (int i = 0; i < SAPMA_DILIM; i++) {
+      sapmaK[i] = edu.wpi.first.wpilibj.Preferences.getDouble("Sapma/K" + i, 0.0);
+    }
+  }
+
+  private boolean sapmaAcik() {
+    return edu.wpi.first.wpilibj.Preferences.getBoolean("Surus/SapmaOgren", true);
+  }
+
+  /** Gidiş yönünün dilim konumu 0..8 (robot göreli, modül çerçevesi). */
+  private static double sapmaKonum(double vx, double vy) {
+    return (Math.atan2(vy, vx) + Math.PI) / (2 * Math.PI) * SAPMA_DILIM;
+  }
+
+  private double sapmaFF(double vx, double vy) {
+    double v = Math.hypot(vx, vy);
+    if (v < 0.05 || !sapmaAcik()) {
+      return 0.0;
+    }
+    double a = sapmaKonum(vx, vy);
+    int i0 = ((int) Math.floor(a)) % SAPMA_DILIM;
+    int i1 = (i0 + 1) % SAPMA_DILIM;
+    double f = a - Math.floor(a);
+    return MathUtil.clamp(((1 - f) * sapmaK[i0] + f * sapmaK[i1]) * v, -0.5, 0.5);
+  }
+
+  /** Yön tutucular çağırır: yönü tutarken ve giderken uyguladıkları düzeltme (rad/s) = kalan sapma. */
+  public void sapmaDuzeltmeBildir(double duzeltmeRadS) {
+    double v = Math.hypot(sonVx, sonVy);
+    if (v < 0.15 || !sapmaAcik() || !Double.isFinite(duzeltmeRadS)) {
+      return;
+    }
+    double g = MathUtil.clamp(edu.wpi.first.wpilibj.Preferences.getDouble("Surus/SapmaOgrenHiz", 0.02), 0, 0.2);
+    double a = sapmaKonum(sonVx, sonVy);
+    int i0 = ((int) Math.floor(a)) % SAPMA_DILIM;
+    int i1 = (i0 + 1) % SAPMA_DILIM;
+    double f = a - Math.floor(a);
+    double r = MathUtil.clamp(duzeltmeRadS, -1.0, 1.0) / v;
+    sapmaK[i0] = MathUtil.clamp(sapmaK[i0] + g * (1 - f) * r, -0.3, 0.3);
+    sapmaK[i1] = MathUtil.clamp(sapmaK[i1] + g * f * r, -0.3, 0.3);
+    sapmaKirli = true;
+  }
+
   public void drive(double xMps, double yMps, double omegaRadPs, boolean fieldRelative) {
     if (Chassis.ON_TERS) { // robotun gerçek önü modül çerçevesinin -x yönü
       xMps = -xMps;
@@ -95,6 +154,11 @@ public class SwerveSubsystem extends SubsystemBase {
     ChassisSpeeds speeds = fieldRelative
         ? ChassisSpeeds.fromFieldRelativeSpeeds(xMps, yMps, omegaRadPs, getYaw())
         : new ChassisSpeeds(xMps, yMps, omegaRadPs);
+    // [SAPMA 11-25] öğrenilmiş sapma karşılığı (robot göreli gidiş yönüne göre)
+    sonVx = speeds.vxMetersPerSecond;
+    sonVy = speeds.vyMetersPerSecond;
+    sonFF = sapmaFF(sonVx, sonVy);
+    speeds = new ChassisSpeeds(sonVx, sonVy, speeds.omegaRadiansPerSecond + sonFF);
     speeds = ChassisSpeeds.discretize(speeds, 0.02);
     SwerveModuleState[] states = Chassis.KINEMATICS.toSwerveModuleStates(speeds);
     SwerveDriveKinematics.desaturateWheelSpeeds(states, ModuleHw.MAX_SPEED_MPS);
@@ -297,6 +361,14 @@ public class SwerveSubsystem extends SubsystemBase {
 
   @Override
   public void periodic() {
+    if (sapmaKirli && edu.wpi.first.wpilibj.DriverStation.isDisabled()) { // [SAPMA 11-25] öğrenileni sakla
+      for (int i = 0; i < SAPMA_DILIM; i++) {
+        edu.wpi.first.wpilibj.Preferences.setDouble("Sapma/K" + i, sapmaK[i]);
+      }
+      sapmaKirli = false;
+    }
+    SmartDashboard.putNumberArray("Sapma/K", sapmaK);
+    SmartDashboard.putNumber("Sapma/FF", sonFF);
     odometry.update(getYaw(), getPositions());
     tekerOdometri.update(getYaw(), getPositions());
     frc.sirius.KaraKutu.sayi("Konum/X", getPose().getX());

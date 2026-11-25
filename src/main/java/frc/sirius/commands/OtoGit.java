@@ -114,6 +114,9 @@ public class OtoGit extends Command {
     double frenOmega = Math.sqrt(2 * DONUS_IVME * 0.8 * Math.abs(rotHata));
     omega = MathUtil.clamp(omega, -frenOmega - 0.05, frenOmega + 0.05);
     omega = omegaSinir.calculate(omega);
+    if (Math.abs(Math.toDegrees(rotHata)) < 5.0 && hiz > 0.15) {
+      swerve.sapmaDuzeltmeBildir(omega); // [SAPMA 11-25] yön sabitken düzeltme = kalan sapma
+    }
     // Konum kestiricisinin çerçevesinde (kamera düzeltmesi dahil)
     if (mutlak) {
       swerve.sahaHiziylaSur(vx, vy, omega);

@@ -70,7 +70,9 @@ public class RobotContainer {
       return 0.0; // dururken düzeltme yapma, teker sürtmesin
     }
     hizYonPid.setP(Ayar.yonTutP());
-    return MathUtil.clamp(hizYonPid.calculate(yaw, hizYonHedef), -2.0, 2.0);
+    double d = MathUtil.clamp(hizYonPid.calculate(yaw, hizYonHedef), -2.0, 2.0);
+    swerve.sapmaDuzeltmeBildir(d); // [SAPMA 11-25]
+    return d;
   }
 
   public RobotContainer() {

@@ -154,7 +154,9 @@ public class TeleopSwerve extends Command {
     }
     yonPid.setP(Ayar.yonTutP());
     double duzeltme = yonPid.calculate(swerve.getYaw().getRadians(), hedefYon);
-    return MathUtil.clamp(duzeltme, -2.0, 2.0);
+    duzeltme = MathUtil.clamp(duzeltme, -2.0, 2.0);
+    swerve.sapmaDuzeltmeBildir(duzeltme); // [SAPMA 11-25] kalan sapmayı öğret
+    return duzeltme;
   }
 
   /** Preferences'tan ivme değişirse sınırlayıcıyı yeniden kur (canlı ayar). */
