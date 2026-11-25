@@ -46,6 +46,11 @@ public class RobotContainer {
   private double uzakSonNo = Double.NaN;
   private Command uzakKomut;
   private boolean uzakHedefIceride = false;
+  // [CANLI 11-25] Canlı sürüş: "no;hiz;vx;vy;omegaDerece/s;süre" (robot göreli, +x ileri, +y sola, +omega sola).
+  // PC'deki canli_sunucu bunu ~10 Hz yeni no ile yineler; tek bir sürekli komut hedefi günceller (yeniden kurulmaz,
+  // takılma yok). Yenisi gelmezse süre (≤0,5 s) dolunca kendiliğinden durur = doğal ölü adam.
+  private double hizVx = 0, hizVy = 0, hizW = 0, hizBitis = 0;
+  private Command hizKomut;
 
   public RobotContainer() {
     // Etiket görünüyorsa hizalı olana kadar bekle, görünmüyorsa beklemeden besle.
@@ -221,6 +226,60 @@ public class RobotContainer {
     double b = v[1];
     double c = v[2];
     double d = v[3];
+    if (tur.equals("hiz")) { // [CANLI 11-25]
+      // Çemberin dışındaysa reddet: yoksa sürekli denetim her döngü iptal eder, robot 20 ms'lik vuruşlarla sarsılır.
+      if (!swerve.guvenliMi(swerve.getPose().getTranslation(), SwerveSubsystem.GUVENLI_R + 0.15)) {
+        if (uzakKomut != null) {
+          uzakKomut.cancel();
+        }
+        swerve.stop();
+        uzak.getEntry("Durum").setString("RED: canlı sürüş güvenlik çemberi dışında, önce merkez " + swerve.getPose());
+        return;
+      }
+      double vmax = MathUtil.clamp(Preferences.getDouble("Uzak/MaxHiz", 0.5), 0, 1.5);
+      hizVx = MathUtil.clamp(a, -vmax, vmax);
+      hizVy = MathUtil.clamp(b, -vmax, vmax);
+      hizW = Math.toRadians(MathUtil.clamp(c, -90, 90));
+      hizBitis = edu.wpi.first.wpilibj.Timer.getFPGATimestamp() + MathUtil.clamp(d > 0 ? d : 0.3, 0.05, 0.5);
+      if (hizKomut == null) {
+        hizKomut = Commands.run(() -> swerve.drive(hizVx, hizVy, hizW, false), swerve)
+            .until(() -> edu.wpi.first.wpilibj.Timer.getFPGATimestamp() > hizBitis)
+            .finallyDo(() -> swerve.stop());
+      }
+      if (uzakKomut != hizKomut || !hizKomut.isScheduled()) {
+        if (uzakKomut != null) {
+          uzakKomut.cancel();
+        }
+        uzakHedefIceride = false; // canlı sürüşte güvenlik çemberi sürekli denetlenir
+        uzakKomut = hizKomut;
+        uzakKomut.schedule();
+      }
+      uzak.getEntry("Durum").setString("CANLI hiz " + hizVx + " " + hizVy + " " + c);
+      return;
+    }
+    // [DENEY 11-25] Mekanizma keşfi: "no;d<motor>;volt;süre;akımA" (motor: kol, roller, konveyor, besleme, atici).
+    // Aynı motor için yinelenen komut hedefi günceller (akış), ilk komut deney komutunu başlatır. Sınırlar
+    // UpperMechanismSubsystem.deneyAyarla'da (kol ≤4 V ve açı aralığı, süre ≤3 s, akım sınırı tutunca durur).
+    if (tur.startsWith("d") && upper.deneyMotorVar(tur.substring(1))) {
+      String ad = tur.substring(1);
+      boolean surer = upper.deneyAktif(ad) && uzakKomut != null && uzakKomut.isScheduled();
+      if (!surer && uzakKomut != null) {
+        uzakKomut.cancel();
+      }
+      String r = upper.deneyAyarla(ad, a, b, c);
+      if (!r.startsWith("RED") && !surer) {
+        uzakHedefIceride = true; // robot yerinden oynamaz: çember denetimi gerekmez
+        uzakKomut = upper.deneyKomutu();
+        uzakKomut.schedule();
+      }
+      uzak.getEntry("Durum").setString("DENEY " + r);
+      return;
+    }
+    if (tur.equals("kolsifir")) { // [DENEY 11-25] kol kapalı dayanaktayken sayaç = 0
+      upper.kolSayaciSifirla();
+      uzak.getEntry("Durum").setString("BITTI kolsifir");
+      return;
+    }
     if (uzakKomut != null) {
       uzakKomut.cancel();
     }
@@ -273,6 +332,8 @@ public class RobotContainer {
             .beforeStarting(tk::restart).withTimeout(c > 0 ? Math.min(c, 6) : 3.5);
       }
       case "al" -> k = upper.intakeCommand().withTimeout(a > 0 ? Math.min(a, 10) : 3);
+      // [CANLI 11-25] Topları atmadan geri ver (kol A tuşunun aynısı): roller + konveyör + besleme ters, ≤3 s.
+      case "bosalt" -> k = upper.ejectCommand().withTimeout(MathUtil.clamp(a > 0 ? a : 1.5, 0.3, 3.0));
       case "oto" -> k = (a == 1 ? pozisyonOtonom("Sol", -1.5, 0.0, -25.0, 3.0)
           : a == 2 ? pozisyonOtonom("Sag", -1.5, 0.0, 25.0, 3.0)
           : pozisyonOtonom("Orta", -1.5, 0.0, 0.0, 2.7)).withTimeout(15.0)
@@ -403,4 +464,4 @@ public class RobotContainer {
   public void resyncModules() {
     swerve.resyncModules();
   }
-}
+}

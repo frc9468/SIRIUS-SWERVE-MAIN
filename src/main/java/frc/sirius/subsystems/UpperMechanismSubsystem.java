@@ -259,6 +259,144 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     itmeZaman.restart();
   }
 
+  // ---------------- [DENEY 11-25] Mekanizma keşfi (Ar-Ge) ----------------
+  // Tek bir motoru voltajla sür, 50 Hz ölç. PC'deki canli_sunucu deneyleri (kol tarama, yere değme, bastırma,
+  // volan karakterizasyonu, alma matrisi) bununla yeniden deploy olmadan yapar. Motor başına güvenlik zarfı:
+  // azami voltaj, azami süre (<=3 s, yineleme ile uzar = ölü adam), akım sınırı (tutunca DURUR ve nedeni yazılır),
+  // kol için açı aralığı. Disabled olunca her şey durur.
+  private String deneyAd = null;
+  private SparkMax deneyMotor = null;
+  private double deneyVolt = 0;
+  private double deneyBitis = 0;
+  private double deneyAkimSinir = 0;
+  private String deneySonuc = "";
+  private int deneySayac = 0;
+  private final Debouncer deneyAkimFiltre = new Debouncer(0.08, DebounceType.kRising);
+
+  private SparkMax deneyMotoru(String ad) {
+    switch (ad) {
+      case "kol": return arm;
+      case "roller": return roller;
+      case "konveyor": return conveyor;
+      case "besleme": return feederLeft;
+      case "atici": return shooter;
+      default: return null;
+    }
+  }
+
+  private static double deneyMaxVolt(String ad) {
+    return ad.equals("kol") ? edu.wpi.first.wpilibj.Preferences.getDouble("Deney/KolMaxV", 4.0) : 12.0;
+  }
+
+  public boolean deneyMotorVar(String ad) {
+    return deneyMotoru(ad) != null;
+  }
+
+  public boolean deneyAktif(String ad) {
+    return ad.equals(deneyAd);
+  }
+
+  /** Yeni deney ya da aynı motorun hedefini güncelle (akış: ~10 Hz yinelenir). akimA <= 0 → varsayılan. */
+  public String deneyAyarla(String ad, double volt, double sure, double akimA) {
+    SparkMax m = deneyMotoru(ad);
+    if (m == null) {
+      return "RED: motor yok " + ad;
+    }
+    if (DriverStation.isDisabled()) {
+      return "RED: disabled";
+    }
+    double vmax = deneyMaxVolt(ad);
+    deneyVolt = MathUtil.clamp(volt, -vmax, vmax);
+    deneyBitis = Timer.getFPGATimestamp() + MathUtil.clamp(sure > 0 ? sure : 0.5, 0.05, 3.0);
+    deneyAkimSinir = akimA > 0 ? Math.min(akimA, ad.equals("kol") ? 22 : 60) : (ad.equals("kol") ? 12 : 50);
+    if (!ad.equals(deneyAd)) {
+      if (deneyMotor != null) {
+        deneyMotor.setVoltage(0);
+      }
+      deneyAd = ad;
+      deneyMotor = m;
+      deneyAkimFiltre.calculate(false);
+      deneySayac++;
+    }
+    deneySonuc = "SURUYOR " + ad + " " + deneyVolt + " V";
+    return deneySonuc;
+  }
+
+  public void deneyDur(String neden) {
+    if (deneyMotor != null) {
+      deneyMotor.setVoltage(0);
+    }
+    if (deneyAd != null) {
+      deneySonuc = "BITTI " + deneyAd + ": " + neden;
+      frc.sirius.KaraKutu.olay("DENEY " + deneySonuc);
+    }
+    deneyAd = null;
+    deneyMotor = null;
+    deneyVolt = 0;
+  }
+
+  /** Kol sayacını sıfırla: yalnız kol kapalı (iç) dayanaktayken çağrılır (Rasi/kamera teyidi). */
+  public void kolSayaciSifirla() {
+    arm.getEncoder().setPosition(0);
+    frc.sirius.KaraKutu.olay("KOL SAYACI SIFIRLANDI");
+  }
+
+  /** Deney komutu: alt sistemi tutar (varsayılan bekleme komutu motorlara yazmasın), deney bitince biter. */
+  public Command deneyKomutu() {
+    return run(() -> { }).until(() -> deneyAd == null).finallyDo(() -> deneyDur("komut bitti/iptal"))
+        .withName("Deney");
+  }
+
+  private void deneyPeriyodik() {
+    if (deneyAd != null) {
+      double akim = deneyMotor.getOutputCurrent();
+      if (DriverStation.isDisabled()) {
+        deneyDur("disabled");
+      } else if (Timer.getFPGATimestamp() > deneyBitis) {
+        deneyDur("sure doldu");
+      } else if (deneyAkimFiltre.calculate(akim > deneyAkimSinir)) {
+        deneyDur("AKIM SINIRI " + Math.round(akim) + " A (dayandi/sikisti)");
+      } else if (deneyAd.equals("kol")) {
+        double d = arm.getEncoder().getPosition() * ARM_YON;          // açılma yönü +
+        double dmax = edu.wpi.first.wpilibj.Preferences.getDouble("Deney/KolMaxDeg", 100.0);
+        double dmin = edu.wpi.first.wpilibj.Preferences.getDouble("Deney/KolMinDeg", -5.0);
+        double v = deneyVolt * ARM_YON;
+        if ((d >= dmax && v > 0) || (d <= dmin && v < 0)) {
+          deneyDur("KOL ACI SINIRI " + Math.round(d) + " derece");
+        } else {
+          arm.setVoltage(deneyVolt);
+        }
+      } else {
+        deneyMotor.setVoltage(deneyVolt);
+      }
+    }
+    // 50 Hz ölçüm (deney yokken 10 Hz): konum (kol: derece, diğerleri motor turu), hız (kol: derece/s, diğerleri rpm),
+    // uygulanan volt, akım, sıcaklık. PC bunları okuyup deneyleri değerlendirir.
+    if (deneyAd != null || (++deneyYayinSira % 5) == 0) {
+      deneyYayinla("kol", arm, 60.0);
+      deneyYayinla("roller", roller, 1.0);
+      deneyYayinla("konveyor", conveyor, 1.0);
+      deneyYayinla("besleme", feederLeft, 1.0);
+      deneyYayinla("atici", shooter, 1.0);
+      SmartDashboard.putString("Deney/Durum", deneySonuc);
+      SmartDashboard.putNumber("Deney/Sayac", deneySayac);
+      SmartDashboard.putNumber("Deney/Zaman", Timer.getFPGATimestamp());
+    }
+  }
+
+  private int deneyYayinSira = 0;
+
+  private void deneyYayinla(String ad, SparkMax m, double hizCarpan) {
+    // kol: konum derece (positionConversionFactor); hız motor rpm (velocity çevrimi yok) → ×(360/80)/60 = derece/s
+    double hiz = m.getEncoder().getVelocity();
+    if (ad.equals("kol")) {
+      hiz = hiz * (360.0 / ARM_REDUKSIYON) / hizCarpan;
+    }
+    SmartDashboard.putNumberArray("Deney/" + ad, new double[] {
+        m.getEncoder().getPosition(), hiz, m.getAppliedOutput() * m.getBusVoltage(),
+        m.getOutputCurrent(), m.getMotorTemperature()});
+  }
+
   @Override
   public void periodic() {
     // Kara kutu: atıcı/besleme motorları (iki atıcı motorunun hızı ayrı: biri kayarsa görünür)
@@ -285,6 +423,12 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     }
 
     double derece = arm.getEncoder().getPosition();
+    if (deneyAktif("kol")) { // [DENEY 11-25] kol deneyde: normal kol denetimi yazmaz
+      deneyPeriyodik();
+      SmartDashboard.putNumber("Kol/Derece", derece);
+      SmartDashboard.putNumber("Kol/Akim A", arm.getOutputCurrent());
+      return;
+    }
     boolean zorlaniyor = kolZorlanma.calculate(arm.getOutputCurrent() > ARM_ZORLANMA_A);
     if (zorlaniyor && (kolDurum == KolDurum.ACILIYOR || itmeHedefDeg != null)) {
       arm.set(0);
@@ -339,6 +483,7 @@ public class UpperMechanismSubsystem extends SubsystemBase {
     SmartDashboard.putNumber("Kol/Derece", derece);
     SmartDashboard.putBoolean("Kol/Hata", kolHata);
     SmartDashboard.putNumber("Kol/Akim A", arm.getOutputCurrent());
+    deneyPeriyodik(); // [DENEY 11-25]
   }
 
   // ---------------- Komutlar ----------------

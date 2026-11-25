@@ -38,6 +38,12 @@ public class SwerveModule {
     edu.wpi.first.wpilibj.Preferences.initDouble("Ofset/" + name, cfg.offsetDeg());
     offsetRad = Units.degreesToRadians(
         edu.wpi.first.wpilibj.Preferences.getDouble("Ofset/" + name, cfg.offsetDeg()));
+    // 11-23: ArkaSol dönüş NEO'sunun enkoder kablosu zedeli (Rasi). O modülde açı yalnız
+    // CANcoder'dan okunur ve dönüş roboRIO'da kapatılır. Kablo değişince Preferences
+    // "CancoderDonus/ArkaSol" = false yap (kod yeniden başlayınca eski yola döner).
+    edu.wpi.first.wpilibj.Preferences.initBoolean("CancoderDonus/" + name, name.equals("ArkaSol"));
+    absSteer = edu.wpi.first.wpilibj.Preferences.getBoolean("CancoderDonus/" + name,
+        name.equals("ArkaSol"));
 
     drive = new SparkMax(cfg.driveId(), MotorType.kBrushless);
     steer = new SparkMax(cfg.steerId(), MotorType.kBrushless);
@@ -91,7 +97,38 @@ public class SwerveModule {
   }
 
   public Rotation2d getAngle() {
+    if (absSteer) {
+      return Rotation2d.fromRadians(MathUtil.angleModulus(getRawAbsoluteRad() - offsetRad));
+    }
     return Rotation2d.fromRadians(steerEnc.getPosition());
+  }
+
+  /** Dönüş hedefi: normalde Spark MAX PID; CANcoder kipinde hedef saklanır, periodic sürer. */
+  private void donusHedef(double hedefRad) {
+    if (absSteer) {
+      absHedefRad = hedefRad;
+    } else {
+      steerPid.setSetpoint(hedefRad, ControlType.kPosition);
+    }
+  }
+
+  private void donusDur() {
+    absHedefRad = Double.NaN;
+    steer.stopMotor();
+  }
+
+  /** CANcoder kipi: her döngüde çağrılır (pidGuncelle). Disabled'da hedef silinir. */
+  private void absDonusDongu() {
+    if (!absSteer) {
+      return;
+    }
+    if (edu.wpi.first.wpilibj.DriverStation.isDisabled() || Double.isNaN(absHedefRad)) {
+      absHedefRad = Double.NaN;
+      return;
+    }
+    double hata = MathUtil.angleModulus(absHedefRad - getAngle().getRadians());
+    double duty = MathUtil.clamp(ABS_P * hata, -ABS_MAX_DUTY, ABS_MAX_DUTY);
+    steer.setVoltage(duty * 12.0);
   }
 
   public SwerveModuleState getState() {
@@ -124,7 +161,7 @@ public class SwerveModule {
     hedefHiz = v;
     hedefAci = desired.angle.getDegrees();
     drive.setVoltage(Math.max(-12.0, Math.min(12.0, volt)));
-    steerPid.setSetpoint(desired.angle.getRadians(), ControlType.kPosition);
+    donusHedef(desired.angle.getRadians());
   }
 
   /** Tekeri verilen açıya çevir, KISA YOL ARAMADAN (ofset hizalaması için), sürüş kapalı. */
@@ -137,9 +174,9 @@ public class SwerveModule {
   private void tut(double hedefRad) {
     double hata = MathUtil.angleModulus(hedefRad - getAngle().getRadians());
     if (Math.abs(hata) < Math.toRadians(1.5)) {
-      steer.stopMotor();
+      donusDur();
     } else {
-      steerPid.setSetpoint(MathUtil.angleModulus(hedefRad), ControlType.kPosition);
+      donusHedef(MathUtil.angleModulus(hedefRad));
     }
   }
 
@@ -156,6 +193,10 @@ public class SwerveModule {
   private double hedefAci = 0;
   private double uygulananSteerP = Double.NaN;
   private double uygulananSteerD = Double.NaN;
+  private final boolean absSteer;
+  private double absHedefRad = Double.NaN;
+  private static final double ABS_P = 0.6;        // duty/radyan (20 ms döngü; Spark içi 1.6'dan yumuşak)
+  private static final double ABS_MAX_DUTY = 0.5; // dönüş çıkışı tavanı
 
   public double getHedefHiz() {
     return hedefHiz;
@@ -167,6 +208,7 @@ public class SwerveModule {
 
   /** Canlı PID: Preferences değişince Spark MAX'e yaz (kalıcı değil, açılışta yine uygulanır). */
   public void pidGuncelle() {
+    absDonusDongu();
     double p = Ayar.steerP();
     double d = Ayar.steerD();
     if (p != uygulananSteerP || d != uygulananSteerD) {
@@ -181,7 +223,7 @@ public class SwerveModule {
   public void stop() {
     hedefHiz = 0;
     drive.stopMotor();
-    steer.stopMotor();
+    donusDur();
   }
 
   /** Teker ŞU AN düz ileri bakıyor kabul edilip ofset kalıcı kaydedilir. Döndürür: yeni ofset (derece). */
