@@ -51,6 +51,27 @@ public class RobotContainer {
   // takılma yok). Yenisi gelmezse süre (≤0,5 s) dolunca kendiliğinden durur = doğal ölü adam.
   private double hizVx = 0, hizVy = 0, hizW = 0, hizBitis = 0;
   private Command hizKomut;
+  // [CANLI 11-25] Yön tutma (sürücü YonTut'un aynısı, aynı Preferences: Surus/YonTut, Surus/YonTutP). Ölçüm: ham düz
+  // gidişte robot 0,6-1 m'de 1-2,5° kendiliğinden dönüyordu (zemin/teker); dönüş istenmiyorsa gyro ile yön sabit.
+  private final edu.wpi.first.math.controller.PIDController hizYonPid =
+      new edu.wpi.first.math.controller.PIDController(4.0, 0, 0);
+  private Double hizYonHedef = null;
+
+  private double hizYonTut() {
+    if (!Ayar.yonTut() || Math.abs(hizW) > 1e-3) {
+      hizYonHedef = null;
+      return hizW;
+    }
+    double yaw = swerve.getYaw().getRadians();
+    if (hizYonHedef == null) {
+      hizYonHedef = yaw;
+    }
+    if (Math.hypot(hizVx, hizVy) < 0.02) {
+      return 0.0; // dururken düzeltme yapma, teker sürtmesin
+    }
+    hizYonPid.setP(Ayar.yonTutP());
+    return MathUtil.clamp(hizYonPid.calculate(yaw, hizYonHedef), -2.0, 2.0);
+  }
 
   public RobotContainer() {
     // Etiket görünüyorsa hizalı olana kadar bekle, görünmüyorsa beklemeden besle.
@@ -242,7 +263,8 @@ public class RobotContainer {
       hizW = Math.toRadians(MathUtil.clamp(c, -90, 90));
       hizBitis = edu.wpi.first.wpilibj.Timer.getFPGATimestamp() + MathUtil.clamp(d > 0 ? d : 0.3, 0.05, 0.5);
       if (hizKomut == null) {
-        hizKomut = Commands.run(() -> swerve.drive(hizVx, hizVy, hizW, false), swerve)
+        hizKomut = Commands.run(() -> swerve.drive(hizVx, hizVy, hizYonTut(), false), swerve)
+            .beforeStarting(() -> hizYonHedef = null)
             .until(() -> edu.wpi.first.wpilibj.Timer.getFPGATimestamp() > hizBitis)
             .finallyDo(() -> swerve.stop());
       }
