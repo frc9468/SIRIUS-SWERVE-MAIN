@@ -11,15 +11,15 @@ public final class Ayar {
   private Ayar() {}
 
   /** Kumanda eğrisi üssü: 1 = düz (sert), 2 = kare (yumuşak başlangıç), 3 = küp (çok yumuşak). */
-  public static double egri() { return al("Surus/Egri", 2.0); }
+  public static double egri() { return al("Surus/Egri", 2.5); }
   /** Dönüş eğrisi üssü (küçük dönüşler için ayrı). */
   public static double donusEgri() { return al("Surus/DonusEgri", 2.0); }
   /** Normal kipte tam çubuk hız çarpanı (0-1). Sağ tetik TURBO = 1.0. */
-  public static double hizCarpan() { return al("Surus/HizCarpan", 0.9); }
+  public static double hizCarpan() { return al("Surus/HizCarpan", 0.6); }
   /** Tam çubukta dönüş hızı (rad/s). 2π = saniyede 1 tur. */
-  public static double donusMax() { return al("Surus/DonusMaxRadS", 2.0 * Math.PI); }
+  public static double donusMax() { return al("Surus/DonusMaxRadS", 1.25 * Math.PI); }
   /** İvme sınırı (m/s²): çubuğu bir anda itince robotun sıçramasını önler. */
-  public static double ivme() { return al("Surus/IvmeMps2", 8.0); }
+  public static double ivme() { return al("Surus/IvmeMps2", 6.0); }
   /** Dönüş ivme sınırı (rad/s²). */
   public static double donusIvme() { return al("Surus/DonusIvmeRadS2", 25.0); }
   /** Statik sürtünme gerilimi (V): küçük komutta tekerin hiç dönmemesini önler. */
@@ -56,6 +56,12 @@ public final class Ayar {
   /** Yön tutma sertliği (rad/s / rad). Salınıyorsa düşür, geç toparlıyorsa artır. */
   public static double yonTutP() { return al("Surus/YonTutP", 4.0); }
 
+  /** 11-26: true = nişan yönü ham Limelight tx'inden (konum kestirimi atlanır). Varsayılan kapalı. */
+  public static boolean aimHamTx() {
+    ilkBoolean("Aim/HamTx", false);
+    return Preferences.getBoolean("Aim/HamTx", false);
+  }
+
   /** roboRIO'da kalmış eski varsayılanları yenisine taşır (Preferences kalıcıdır, init üzerine yazmaz). */
   public static void eskiyiTasi() {
     if (Preferences.containsKey("Surus/kV") && Preferences.getDouble("Surus/kV", 0) == 2.9) {
@@ -76,6 +82,12 @@ public final class Ayar {
     tasi("Surus/DonusIvmeRadS2", 14.0, 25.0);
     tasi("Surus/kV", 2.45, 2.6);
     tasi("Surus/kV", 2.7, 2.6);
+    // 11-26 Rasi: "swerve çok hızlı, hassas hareket zor" -> normal hız %60, dönüş 1,25π, daha yumuşak eğri.
+    // RB (turbo) yine tam hız; LB yavaş kip aynen.
+    tasi("Surus/HizCarpan", 0.9, 0.6);
+    tasi("Surus/DonusMaxRadS", 2.0 * Math.PI, 1.25 * Math.PI);
+    tasi("Surus/Egri", 2.0, 2.5);
+    tasi("Surus/IvmeMps2", 8.0, 6.0);
   }
 
   private static void tasi(String ad, double eski, double yeni) {

@@ -49,10 +49,30 @@ public class LedSubsystem extends SubsystemBase {
     led.start();
   }
 
+  // 11-29 Rasi: "LED karışık yanıyor". İki koşul arasında gidip gelen durum (akü eşiğinde, hizalı/değil) her
+  // döngü deseni değiştirip titretiyordu. Yeni desen ancak 0,25 sn sürekli seçilirse geçer; akü eşiği histerezisli.
+  private LEDPattern gosterilen = null;
+  private LEDPattern aday = null;
+  private final edu.wpi.first.wpilibj.Timer adayZaman = new edu.wpi.first.wpilibj.Timer();
+  private boolean akuDusuk = false;
+
   @Override
   public void periodic() {
     LEDPattern secilen = sec();
-    secilen.applyTo(buffer);
+    if (gosterilen == null) {
+      gosterilen = secilen;
+    }
+    if (secilen != gosterilen) {
+      if (secilen != aday) {
+        aday = secilen;
+        adayZaman.restart();
+      } else if (adayZaman.hasElapsed(0.25)) {
+        gosterilen = secilen;
+      }
+    } else {
+      aday = null;
+    }
+    gosterilen.applyTo(buffer);
     led.setData(buffer);
   }
 
@@ -60,7 +80,9 @@ public class LedSubsystem extends SubsystemBase {
     boolean disabled = DriverStation.isDisabled();
     double volt = RobotController.getBatteryVoltage();
 
-    if (volt < (disabled ? 11.8 : 9.0)) {
+    double esik = disabled ? 11.8 : 9.0;
+    akuDusuk = akuDusuk ? volt < esik + 0.3 : volt < esik; // 0,3 V histerezis: eşikte yanıp sönmesin
+    if (akuDusuk) {
       return dusukAku;
     }
     if (disabled) {

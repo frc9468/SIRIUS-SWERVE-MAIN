@@ -10,9 +10,10 @@ public class Robot extends TimedRobot {
 
   public Robot() {
     KaraKutu.baslat(); // maç kaydı: her şey /home/lvuser/logs/*.wpilog'a
-    // Brownout eşiği 6,75 → 5,8 V (roboRIO 2; 5 V altı radyo/RIO yeniden başlar): şarjsız aküde motorlar her anlık düşüşte kesilmesin
+    // Brownout eşiği 6,75 → 5,5 V (11-26 Rasi: "en düşüğe"). roboRIO 2 ~4,5 V'ta, radyo güç modülü 5 V civarında yeniden başlar; pay
+    // bırakıldı. Asıl koruma SwerveSubsystem.drive içindeki akü koruması: voltaj düşünce robot yavaş moda iner.
     try {
-      edu.wpi.first.wpilibj.RobotController.setBrownoutVoltage(5.8);
+      edu.wpi.first.wpilibj.RobotController.setBrownoutVoltage(5.5);
     } catch (Throwable t) {
       System.out.println("Brownout esigi ayarlanamadi (roboRIO 1?): " + t);
     }
@@ -24,6 +25,7 @@ public class Robot extends TimedRobot {
   public void robotPeriodic() {
     container.uzakKontrol();
     CommandScheduler.getInstance().run();
+    container.gostergeler();
     KaraKutu.periyodik();
   }
 

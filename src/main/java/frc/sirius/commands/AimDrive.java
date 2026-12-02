@@ -76,7 +76,12 @@ public class AimDrive extends Command {
       Optional<Rotation2d> yawKare = yawGecmisi.getSample(simdi - vision.getGecikmeS());
       double kareYawRad = yawKare.orElse(yaw).getRadians();
       // tx pozitif = hedef sağda → hedef yön daha negatif (saat yönü)
-      hedefYawRad = kareYawRad - Math.toRadians(vision.getTxDeg());
+      // 11-26: Aim/HamTx açıksa yön yalnız Limelight'ın gördüğü açıdan (konum kestirimi atlanır)
+      double txDeg = Ayar.aimHamTx() ? vision.getHamTxDeg() : vision.getTxDeg();
+      double yeni = kareYawRad - Math.toRadians(txDeg);
+      // 11-27: küçük sıçramaları yumuşat (19/20 etiket geçişi ~1°); büyük fark (ilk yakalama) doğrudan
+      double d = MathUtil.angleModulus(yeni - hedefYawRad);
+      hedefYawRad = (hedefVar && Math.abs(d) < Math.toRadians(3.0)) ? hedefYawRad + 0.35 * d : yeni;
       hedefZamani = simdi;
       hedefVar = true;
     }

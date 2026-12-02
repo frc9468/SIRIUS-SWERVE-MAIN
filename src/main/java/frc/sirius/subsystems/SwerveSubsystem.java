@@ -146,6 +146,56 @@ public class SwerveSubsystem extends SubsystemBase {
     sapmaKirli = true;
   }
 
+  // ---------------- [AKU KORUMA 11-26] ----------------
+  // Ölçüm 11-26: akü 10,4 V'ta sürüşte 38 brownout (motorlar anlık kesilip tıkırdıyordu). Her sürüş yolu (teleop, uzak
+  // komut, otonom) buradan geçer: voltaj Surus/AkuAltV altına inince hız çarpanı hızla yavaş mod (0,30) seviyesine iner,
+  // voltaj Surus/AkuUstV üstünde AKU_BEKLE_S kalınca yavaşça geri açılır. Brownout eşiğine (5,5 V) hiç inilmesin diye.
+  // 11-27 maç kaydı tekrarı (Q15-Q26): 7,5 V eşiği Q26'da 67 sn, Q19'da 130 sn yavaş mod demekti (maçı kaybettirir).
+  // 6,3 / 7,5 V: Q15/18/20'de hiç, Q26'da 8 sn (yalnız brownout'a gerçekten yaklaşınca). Panodan ayarlanır.
+  private static double akuAltV() {
+    edu.wpi.first.wpilibj.Preferences.initDouble("Surus/AkuAltV", 6.3);
+    return edu.wpi.first.wpilibj.Preferences.getDouble("Surus/AkuAltV", 6.3);
+  }
+
+  private static double akuUstV() {
+    edu.wpi.first.wpilibj.Preferences.initDouble("Surus/AkuUstV", 7.5);
+    return edu.wpi.first.wpilibj.Preferences.getDouble("Surus/AkuUstV", 7.5);
+  }
+
+  private static final double AKU_BEKLE_S = 1.5;
+  private double akuK = 1.0;
+  private double akuIyiBas = -1;
+  private boolean akuKorumada = false;
+
+  public boolean akuKorumadaMi() {
+    return akuKorumada;
+  }
+
+  private double akuKoruma() {
+    double v = edu.wpi.first.wpilibj.RobotController.getBatteryVoltage();
+    double t = edu.wpi.first.wpilibj.Timer.getFPGATimestamp();
+    if (v < akuAltV()) {
+      if (!akuKorumada) {
+        frc.sirius.KaraKutu.olay("AKU KORUMA: " + String.format("%.2f", v) + " V, yavaş mod");
+      }
+      akuKorumada = true;
+      akuIyiBas = -1;
+    } else if (akuKorumada && v > akuUstV()) {
+      if (akuIyiBas < 0) {
+        akuIyiBas = t;
+      } else if (t - akuIyiBas > AKU_BEKLE_S) {
+        akuKorumada = false;
+      }
+    } else if (akuKorumada) {
+      akuIyiBas = -1;
+    }
+    double hedef = akuKorumada ? Constants.OI.SLOW_MODE_SCALE : 1.0;
+    akuK += (hedef < akuK) ? 0.5 * (hedef - akuK) : 0.02 * (hedef - akuK); // inişte ~0,1 sn, çıkışta ~1 sn
+    SmartDashboard.putBoolean("Surus/Aku koruma", akuKorumada);
+    SmartDashboard.putNumber("Surus/Aku koruma carpani", akuK);
+    return akuK;
+  }
+
   public void drive(double xMps, double yMps, double omegaRadPs, boolean fieldRelative) {
     if (Chassis.ON_TERS) { // robotun gerçek önü modül çerçevesinin -x yönü
       xMps = -xMps;
@@ -159,6 +209,10 @@ public class SwerveSubsystem extends SubsystemBase {
     sonVy = speeds.vyMetersPerSecond;
     sonFF = sapmaFF(sonVx, sonVy);
     speeds = new ChassisSpeeds(sonVx, sonVy, speeds.omegaRadiansPerSecond + sonFF);
+    // [AKU KORUMA 11-26] Rasi: "brownout tıkırtı yapmasın, alt sınıra gelince yavaş moda geçsin".
+    double k = akuKoruma();
+    speeds = new ChassisSpeeds(speeds.vxMetersPerSecond * k, speeds.vyMetersPerSecond * k,
+        speeds.omegaRadiansPerSecond * Math.max(k, 0.5));
     speeds = ChassisSpeeds.discretize(speeds, 0.02);
     SwerveModuleState[] states = Chassis.KINEMATICS.toSwerveModuleStates(speeds);
     SwerveDriveKinematics.desaturateWheelSpeeds(states, ModuleHw.MAX_SPEED_MPS);
@@ -361,6 +415,8 @@ public class SwerveSubsystem extends SubsystemBase {
 
   @Override
   public void periodic() {
+    // 11-26: sürüş kipi her zaman SmartDashboard'da (disabled iken de)
+    SmartDashboard.putString("Surus/Surus kipi", frc.sirius.Ayar.sahaYonlu() ? "SAHA yonlu" : "ROBOT yonlu");
     if (sapmaKirli && edu.wpi.first.wpilibj.DriverStation.isDisabled()) { // [SAPMA 11-25] öğrenileni sakla
       for (int i = 0; i < SAPMA_DILIM; i++) {
         edu.wpi.first.wpilibj.Preferences.setDouble("Sapma/K" + i, sapmaK[i]);

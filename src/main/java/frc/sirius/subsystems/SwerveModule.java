@@ -29,6 +29,12 @@ public class SwerveModule {
   private final RelativeEncoder driveEnc;
   private final RelativeEncoder steerEnc;
   private final SparkClosedLoopController steerPid;
+  // [GELISTIRME 11-27] Sürüş hız denetimi SPARK MAX içinde (1 kHz) — roboRIO 50 Hz yerine. İleri besleme
+  // (kS, kV) volt olarak arbFF, geri besleme SPARK'ın kP'si (Surus/DriveP / 12, gerilim dengelemeli 12 V).
+  // Preferences Surus/SparkHiz (kod açılışında okunur): false = eski roboRIO setVoltage yolu.
+  private final SparkClosedLoopController drivePid;
+  private final boolean sparkHiz;
+  private double sonDriveP = Double.NaN;
   private final CANcoder cancoder;
   private double offsetRad;
 
@@ -59,6 +65,22 @@ public class SwerveModule {
         .inverted(ModuleHw.DRIVE_INVERTED);
     driveCfg.encoder.positionConversionFactor(drivePosFactor)
         .velocityConversionFactor(drivePosFactor / 60.0);
+    // [GELISTIRME 11-27] NEO iç enkoder hız ölçümü varsayılanda 32 ms pencere x 8 örnek ortalama = ~110 ms gecikme.
+    // driveP bu gecikmeli hızla geri besleme yaptığı için yön değişiminde salınım/takılma yapıyordu. 16 ms x 2
+    // örnek: ~25 ms gecikme (REVLib önerisi, birçok takımın swerve ayarı). Durum çerçeveleri 20 ms (odometri).
+    // Bayrak (kod açılışında okunur, varsayılan KAPALI = bugünkü robot): Surus/HizliEnkoder
+    edu.wpi.first.wpilibj.Preferences.initBoolean("Surus/HizliEnkoder", true);
+    if (edu.wpi.first.wpilibj.Preferences.getBoolean("Surus/HizliEnkoder", true)) {
+      driveCfg.encoder.uvwMeasurementPeriod(16).uvwAverageDepth(2);
+    }
+    edu.wpi.first.wpilibj.Preferences.initBoolean("Surus/SparkHiz", false);
+    sparkHiz = edu.wpi.first.wpilibj.Preferences.getBoolean("Surus/SparkHiz", false);
+    if (sparkHiz) {
+      driveCfg.voltageCompensation(12.0);
+      sonDriveP = Ayar.driveP();
+      driveCfg.closedLoop.pid(sonDriveP / 12.0, 0, 0);
+    }
+    driveCfg.signals.primaryEncoderVelocityPeriodMs(20).primaryEncoderPositionPeriodMs(20);
     drive.configure(driveCfg, ResetMode.kResetSafeParameters, PersistMode.kPersistParameters);
 
     SparkMaxConfig steerCfg = new SparkMaxConfig();
@@ -76,6 +98,7 @@ public class SwerveModule {
     driveEnc = drive.getEncoder();
     steerEnc = steer.getEncoder();
     steerPid = steer.getClosedLoopController();
+    drivePid = drive.getClosedLoopController();
 
     driveEnc.setPosition(0);
     resyncSteer();
@@ -160,7 +183,20 @@ public class SwerveModule {
         + Ayar.driveP() * (v - driveEnc.getVelocity());
     hedefHiz = v;
     hedefAci = desired.angle.getDegrees();
-    drive.setVoltage(Math.max(-12.0, Math.min(12.0, volt)));
+    if (sparkHiz) {
+      double p = Ayar.driveP();
+      if (p != sonDriveP) { // canlı ayar: yalnız değişince yaz (kalıcı değil)
+        sonDriveP = p;
+        SparkMaxConfig c = new SparkMaxConfig();
+        c.closedLoop.pid(p / 12.0, 0, 0);
+        drive.configure(c, ResetMode.kNoResetSafeParameters, PersistMode.kNoPersistParameters);
+      }
+      double ff = Math.copySign(Ayar.kS(), v) + Ayar.kV() * v;
+      drivePid.setSetpoint(v, ControlType.kVelocity, com.revrobotics.spark.ClosedLoopSlot.kSlot0,
+          MathUtil.clamp(ff, -12.0, 12.0), SparkClosedLoopController.ArbFFUnits.kVoltage);
+    } else {
+      drive.setVoltage(Math.max(-12.0, Math.min(12.0, volt)));
+    }
     donusHedef(desired.angle.getRadians());
   }
 

@@ -28,6 +28,8 @@ public class TeleopSwerve extends Command {
   private final DoubleSupplier turn;
   private final BooleanSupplier slow;
   private final BooleanSupplier turbo;
+  // 11-28 Rasi: top alırken (LT) sürüş yavaşlar, bırakınca normale döner. Çarpan: Preferences Surus/AlmaHiz.
+  private BooleanSupplier alma = () -> false;
   private final PIDController yonPid = new PIDController(4.0, 0, 0);
   private final Timer donusBitti = new Timer();
   private boolean yavas = false;
@@ -53,6 +55,13 @@ public class TeleopSwerve extends Command {
     this.turbo = turbo;
     yonPid.enableContinuousInput(-Math.PI, Math.PI);
     addRequirements(swerve);
+  }
+
+  public TeleopSwerve(SwerveSubsystem swerve, DoubleSupplier forward, DoubleSupplier left,
+      DoubleSupplier turn, BooleanSupplier slow, BooleanSupplier turbo, BooleanSupplier alma) {
+    this(swerve, forward, left, turn, slow, turbo);
+    this.alma = alma;
+    edu.wpi.first.wpilibj.Preferences.initDouble("Surus/AlmaHiz", 0.5);
   }
 
   @Override
@@ -85,6 +94,11 @@ public class TeleopSwerve extends Command {
     double scale = yavas ? OI.SLOW_MODE_SCALE
         : turboAcik ? 1.0
             : Ayar.hizCarpan();
+    boolean almada = alma.getAsBoolean();
+    if (almada) {
+      scale = Math.min(scale, MathUtil.clamp(
+          edu.wpi.first.wpilibj.Preferences.getDouble("Surus/AlmaHiz", 0.5), 0.1, 1.0));
+    }
     // Akü 9 V altına inince hızı kıs: brownout (10-25 kaydında 6 kez) robotu
     // sarsar.
     // 11-01: düşük aküde (maçta şarj yok) eski 9 V'ta ani %60 kesme sarsıntı yapıyordu. Artık
@@ -96,7 +110,7 @@ public class TeleopSwerve extends Command {
     scale = Math.min(scale, akuCarpan);
     SmartDashboard.putNumber("Surus/Aku carpani", akuCarpan);
     SmartDashboard.putString("Surus/Kip", (Ayar.sahaYonlu() ? "SAHA" : "ROBOT")
-        + (yavas ? " · YAVAŞ" : turboAcik ? " · TURBO" : ""));
+        + (yavas ? " · YAVAŞ" : almada ? " · ALMA" : turboAcik ? " · TURBO" : ""));
     SmartDashboard.putNumber("Surus/Aku V", volt);
 
     // Sol çubuk: yönü koru, BÜYÜKLÜĞE eğri uygula (küçük itiş = küçük hız, tam itiş

@@ -72,11 +72,24 @@ public class VisionSubsystem extends SubsystemBase {
     konumAlici = a;
   }
   private int kareNo = 0;
+  // 11-27 Rasi "hizalamada sürekli kafasını sağa sola çeviriyor": atışta Limelight yönü ara ara 3-8° saçıyor,
+  // bazen tamamen ters (-132° yerine 145°). Bu kareler nişanı ve konum kestiricisini zıplatıyordu (ölçüm: atışta
+  // gyro ±6° salınım). Kamera yönü kestiricinin (gyro tabanlı) yönünden YON_TUTARSIZ_DEG'den fazla saparsa kare
+  // atılır: nişan hedefi güncellenmez, konum kestiricisine verilmez. Üst üste YENIDEN_ESITLE kare tutarsızsa
+  // (kestiricinin kendisi yanlışsa) kabul edilir.
+  private static final double YON_TUTARSIZ_DEG = 5.0;
+  private static final int YENIDEN_ESITLE = 15;
+  private int iyiKareNo = 0;
+  private int tutarsizSayac = 0;
+  private int atilanKare = 0;
   private double gecikmeS = 0;
 
   public VisionSubsystem() {
+    edu.wpi.first.wpilibj.Preferences.initString("Vision/Ittifak", "OTOMATIK"); // 11-27 KIRMIZI/MAVI zorlar
+    edu.wpi.first.wpilibj.Preferences.initBoolean("Vision/MegaTag2", true); // [GELISTIRME 11-27] varsayılan kapalı
     filtreYazZamani.start();
     ittifakiGuncelle();
+    hubDurumuGuncelle();
     tagFiltresiniYaz();
   }
 
@@ -95,10 +108,58 @@ public class VisionSubsystem extends SubsystemBase {
       fmsVar = fms;
       tagFiltresiniYaz();
     }
-    if (fms) {
+    // 11-27 Rasi: "mavide de kırmızıya hizalanıyordu". Sebep: FMS yokken kirmiziHub varsayılan KIRMIZI başlıyordu;
+    // etiket görmeden konuma göre nişan (otonom başı, sırtı dönük) kırmızı hub'a dönüyordu. Öncelik:
+    // (1) panodan zorlama Vision/Ittifak = KIRMIZI/MAVI, (2) FMS ittifakı, (3) FMS yokken: görülen etiketin hub'ı
+    // (atölyede tek hub var), hiç etiket görülmediyse DS'de seçili ittifak (artık sabit "kırmızı" değil).
+    String zor = edu.wpi.first.wpilibj.Preferences.getString("Vision/Ittifak", "OTOMATIK").trim().toUpperCase();
+    if (zor.startsWith("K") || zor.startsWith("R")) {
+      kirmiziHub = true;
+      ittifakKaynak = "PANO";
+    } else if (zor.startsWith("M") || zor.startsWith("B")) {
+      kirmiziHub = false;
+      ittifakKaynak = "PANO";
+    } else if (fms) {
       kirmiziHub = kirmizi;
+      ittifakKaynak = "FMS";
+    } else if (!etiketleIttifak) {
+      kirmiziHub = kirmizi; // DS ittifakı (yoksa VARSAYILAN), ilk etiket görülene kadar
+      ittifakKaynak = "DS";
+    } else {
+      ittifakKaynak = "ETIKET";
     }
+    SmartDashboard.putString("Vision/Ittifak kaynagi", ittifakKaynak);
   }
+
+  private boolean etiketleIttifak = false; // FMS yokken bir hub etiketi görüldü mü
+
+  // ---------------- 11-27 Hub aktif/pasif göstergesi (REBUILT oyun kuralı, el kitabı Tablo 6-2/6-3) ----------------
+  // Teleop 2:20: 2:20-2:10 ikisi aktif, Shift1 2:10-1:45, Shift2 1:45-1:20, Shift3 1:20-0:55, Shift4 0:55-0:30, son 0:30
+  // ikisi aktif. FMS game data 'R'/'B' = otonomu kazanan ittifak; onun hub'ı Shift 1 ve 3'te PASİF. Veri yoksa (otonomdan
+  // ~3 sn sonra gelir) AKTİF varsayılır (WPILib örneğiyle aynı). Pasif hub'a atılan top puan almaz.
+  private void hubDurumuGuncelle() {
+    String gd = DriverStation.getGameSpecificMessage();
+    double t = DriverStation.getMatchTime(); // teleop: kalan saniye
+    boolean teleop = DriverStation.isTeleopEnabled();
+    boolean aktif = true;
+    double degisime = -1;
+    if (teleop && gd != null && !gd.isEmpty() && t >= 0) {
+      char k = Character.toUpperCase(gd.charAt(0));
+      boolean bizKazandik = (k == 'R') == kirmiziHub; // hub rengi = ittifakımız
+      int shift = t > 130 ? 0 : t > 105 ? 1 : t > 80 ? 2 : t > 55 ? 3 : t > 30 ? 4 : 0;
+      if (shift != 0) {
+        boolean tekShift = shift % 2 == 1;
+        aktif = bizKazandik ? !tekShift : tekShift;
+        double[] sinir = {130, 105, 80, 55, 30};
+        degisime = t - sinir[shift];
+      } else if (t > 130) {
+        degisime = t - 130;
+      }
+    }
+    SmartDashboard.putBoolean("Surucu/HUB AKTIF", aktif);
+    SmartDashboard.putNumber("Surucu/Hub degisimine sn", Math.round(degisime));
+  }
+  private String ittifakKaynak = "ETIKET";
 
   private void tagFiltresiniYaz() {
     double[] d = new double[gecerliTagler.length];
@@ -132,6 +193,11 @@ public class VisionSubsystem extends SubsystemBase {
 
   @Override
   public void periodic() {
+    // [GELISTIRME 11-27] MegaTag2 için robot yönünü her döngüde Limelight'a ver (saha çerçevesi, derece)
+    if (poz != null && pozGecerli.getAsBoolean()) {
+      tablo.getEntry("robot_orientation_set").setDoubleArray(
+          new double[] {poz.get().getRotation().getDegrees(), 0, 0, 0, 0, 0});
+    }
     var h = sahaHizi.get();
     ivme = ivmeFiltre.calculate(h.minus(oncekiHiz).getNorm() / 0.02);
     oncekiHiz = h;
@@ -140,6 +206,7 @@ public class VisionSubsystem extends SubsystemBase {
     tablo.getEntry("pipeline").setNumber(PIPELINE);
 
     ittifakiGuncelle();
+    hubDurumuGuncelle();
     if (filtreYazZamani.hasElapsed(1.0)) {
       tagFiltresiniYaz();
     }
@@ -171,14 +238,41 @@ public class VisionSubsystem extends SubsystemBase {
 
     double hamMesafe = Double.NaN;
     if (hedefVar) {
-      if (!fmsVar) {
-        kirmiziHub = icinde(KIRMIZI_HUB_TAGLERI, tid); // antrenman: görülen etiketin Hub'ı
+      if (!fmsVar && !ittifakKaynak.equals("PANO")) {
+        kirmiziHub = icinde(KIRMIZI_HUB_TAGLERI, tid); // FMS yok: görülen etiketin Hub'ı
+        etiketleIttifak = true;
       }
       double hubX = kirmiziHub ? KIRMIZI_HUB_X : MAVI_HUB_X;
 
       // botpose_wpiblue: [x, y, z, roll, pitch, yaw(derece), gecikme, etiket sayısı, ...]
       double[] bp = tablo.getEntry("botpose_wpiblue").getDoubleArray(new double[0]);
       boolean konumVar = bp.length >= 8 && bp[7] >= 1 && (bp[0] != 0 || bp[1] != 0);
+      if (konumVar && poz != null && pozGecerli.getAsBoolean()) {
+        double fark = Math.abs(normalize(bp[5] - poz.get().getRotation().getDegrees()));
+        if (fark > YON_TUTARSIZ_DEG && ++tutarsizSayac < YENIDEN_ESITLE) {
+          atilanKare++;
+          SmartDashboard.putNumber("Vision/Atilan kare", atilanKare);
+          return; // bu kare yok sayılır: tx, mesafe ve kare numarası eski değerinde kalır
+        }
+        if (fark <= YON_TUTARSIZ_DEG) {
+          tutarsizSayac = 0;
+        }
+      }
+      iyiKareNo = kareNo;
+      // [GELISTIRME 11-27] MegaTag2 — yön tutarlılık kapısından SONRA (kapı MegaTag1 yönüyle karar verir; böylece
+      // kestiricinin yönü yanlış başlarsa 15 kare sonra MegaTag1 ile yeniden eşitlenebilir).
+      // (Limelight resmi önerisi, 6328): robot yönü kameradan değil gyrodan gelir,
+      // Limelight yalnız konumu çözer. MegaTag1'in etiket başına yön gürültüsü (atışta 3-8°, ara ara ters)
+      // tamamen ortadan kalkar. Yön kaynağı = konum kestiricisinin yönü (gyro + ilk kamera eşitlemesi).
+      if (edu.wpi.first.wpilibj.Preferences.getBoolean("Vision/MegaTag2", true) && poz != null
+          && pozGecerli.getAsBoolean() && tutarsizSayac < YENIDEN_ESITLE) { // yeniden eşitlemede MegaTag1 yönü geçsin
+        double[] bp2 = tablo.getEntry("botpose_orb_wpiblue").getDoubleArray(new double[0]);
+        if (bp2.length >= 10 && bp2[7] >= 1 && (bp2[0] != 0 || bp2[1] != 0)) {
+          bp = bp2.clone();
+          bp[5] = poz.get().getRotation().getDegrees();
+        }
+      }
+      konumVar = bp.length >= 8 && bp[7] >= 1 && (bp[0] != 0 || bp[1] != 0);
       if (konumVar && yuzAlici != null) {
         yuzAlici.accept(tid);
       }
@@ -264,6 +358,11 @@ public class VisionSubsystem extends SubsystemBase {
   }
 
   /** Hub merkezi robotun önünün sağındaysa pozitif (derece). */
+  /** 11-26: Limelight'ın ham yatay açısı (konum kestirimine bağlı değil); Aim/HamTx açıkken nişan bunu kullanır. */
+  public double getHamTxDeg() {
+    return tablo.getEntry("tx").getDouble(0) - TX_OFFSET_DEG + nisanAyariDeg();
+  }
+
   public double getTxDeg() {
     return tx;
   }
@@ -434,7 +533,7 @@ public class VisionSubsystem extends SubsystemBase {
   }
 
   public int getKareNo() {
-    return kareNo;
+    return iyiKareNo;
   }
 
   public double getGecikmeS() {
